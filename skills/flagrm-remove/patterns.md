@@ -73,6 +73,21 @@ is setup: delete it and keep the test. A test returning `false`, or calling
 `flags.override(FLAGS.newCheckout, false)`, tests the OFF path: delete it.
 `TestBed` providers only the OFF path needed go too.
 
+## Go
+
+**Early return.** `if enabled { return v2() }` followed by the OFF code: keep
+`return v2()` and delete everything after it, then imports only it used.
+
+**`value, err :=`.** `enabled, err := client.BooleanValue(ctx, flag, false, ec)`
+goes together with its `if err != nil` block. Drop `err` from the signature only
+if nothing else returns one.
+
+**Struct field and methods.** Remove the field from the struct and every literal.
+A wrapper method may be in an interface: remove it there, on each
+implementation and on the mocks.
+
+**Table test.** Delete the OFF row and the `enabled` column, keep the ON rows.
+
 ## Any stack
 
 **Flag passed as a parameter.**

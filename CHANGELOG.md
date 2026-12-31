@@ -8,6 +8,17 @@ contain breaking changes.
 
 ## Unreleased
 
+### Added
+
+- A `go` adapter. `init` writes one project per `go.mod`, built with
+  `go build ./...` and tested with `go test -json ./...`. It follows a flag into
+  variables, struct fields and wrappers, and reports unused imports and
+  variables from the build log. A `generic` project keeps working as before.
+- `go test -json` logs are read in every adapter: tests and subtests are
+  compared by name without `testResults`, a package that fails without a failing
+  test (it doesn't compile or panics) is a failure, and error excerpts show what
+  Go printed instead of JSON.
+
 ### Fixed
 
 - A test run that hits `timeout` or is killed by a signal, or whose command the

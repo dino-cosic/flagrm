@@ -49,6 +49,7 @@
     "agent-skills",
     "angular",
     "dotnet",
+    "golang",
     "cli"
   ],
   "dependencies": {
