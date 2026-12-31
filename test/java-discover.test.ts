@@ -270,6 +270,8 @@ describe("configKeys", () => {
       "FEATURES_NEWCHECKOUT",
       "FEATURES_NEW_CHECKOUT",
       ...inString("features.new-checkout"),
+      "features.newCheckout=true",
+      "features.newCheckout=false",
     ]);
     expect(keys("features.express")).toEqual(["FEATURES_EXPRESS", ...inString("features.express")]);
   });
@@ -283,19 +285,28 @@ describe("leftovers", () => {
   const FLAG = "features.new-checkout";
   const USE = ["class A {", `  boolean on(Client c) { return c.isEnabled("${FLAG}"); }`, "}", ""].join("\n");
 
-  /** A removal of the only Java use, with `files` as what was configured; `left` stays afterwards. */
-  async function leftovers(left: Record<string, string>) {
+  interface Use {
+    adapter: string;
+    file: string;
+    before: string;
+    after: string;
+  }
+  const JAVA: Use = { adapter: "java", file: "src/main/java/A.java", before: USE, after: "class A {}\n" };
+
+  /** A removal of the only use, with `left` as what stays besides it. */
+  async function leftovers(left: Record<string, string>, use = JAVA) {
     const git = (...args: string[]) => execFileSync("git", args, { cwd: tmp });
-    write("flagrm.config.yaml", "projects:\n  - { name: api, adapter: java, path: ., build: false, test: false }\n");
+    const project = `{ name: api, adapter: ${use.adapter}, path: ., build: false, test: false }`;
+    write("flagrm.config.yaml", `projects:\n  - ${project}\n`);
     write(".gitignore", ".flagrm/\n");
-    write("src/main/java/A.java", USE);
+    write(use.file, use.before);
     for (const rel of Object.keys(left)) write(rel, left[rel]);
     git("init", "-q");
     git("add", "-A");
     git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "before");
     const workspace = () => resolveProjects(loadConfig({}, tmp));
     await takeBaseline(tmp, workspace(), FLAG, { checks: false });
-    write("src/main/java/A.java", "class A {}\n");
+    write(use.file, use.after);
     const { report } = await verifyFlag(tmp, workspace(), FLAG, { skip: ["build", "tests"], reuse: false });
     const check = report.checks.find((c) => c.id === "leftovers");
     return {
@@ -355,6 +366,60 @@ describe("leftovers", () => {
     const result = await leftovers({ [file]: text });
     expect(result.status).toBe("fail");
     expect(result.findings.join("\n")).toContain(file);
+  });
+
+  // Spring binds `newCheckout` and `new-checkout` alike, in code and in test properties too.
+  it.each([
+    ["src/main/java/B.java", '@ConditionalOnProperty("features.newCheckout") class B {}\n'],
+    ["src/main/java/B.java", '@ConditionalOnBooleanProperty(prefix = "features", name = "newCheckout") class B {}\n'],
+    ["src/main/java/B.java", 'class B { boolean on(Client c) { return c.isEnabled("features.newCheckout"); } }\n'],
+    ["src/test/java/BTest.java", '@TestPropertySource(properties = "features.newCheckout=true") class BTest {}\n'],
+    ["src/test/java/BTest.java", '@SpringBootTest(properties = "features.newCheckout=false") class BTest {}\n'],
+  ])("fails on the other spelling in %s: %s", async (file, text) => {
+    const result = await leftovers({ [file]: text });
+    expect(result.status).toBe("fail");
+    expect(result.findings.join("\n")).toContain(file);
+  });
+
+  it("leaves a flag that differs by more than spelling alone, in code and test properties", async () => {
+    const result = await leftovers({
+      "src/main/java/B.java": [
+        '@ConditionalOnProperty("features.newCheckoutV2") class B {',
+        '  boolean on(Client c) { return c.isEnabled("features.newCheckoutV2"); }',
+        '  String bare = "features.newCheckout";',
+        "}",
+        "",
+      ].join("\n"),
+      "src/test/java/BTest.java": '@TestPropertySource(properties = "features.newCheckoutV2=true") class BTest {}\n',
+    });
+    expect(result.findings).toEqual([]);
+  });
+
+  // The match is the Java adapter's, through configKeys: elsewhere the two spellings stay two flags.
+  it.each([
+    {
+      adapter: "dotnet",
+      file: "A.cs",
+      before: `class A { bool On() => flags.IsEnabled("${FLAG}"); }\n`,
+      after: "class A {}\n",
+      left: ["B.cs", '[FeatureGate("features.newCheckout")] class B {}\n'],
+    },
+    {
+      adapter: "generic",
+      file: "a.ts",
+      before: `export const on = () => flags.isEnabled("${FLAG}");\n`,
+      after: "export {};\n",
+      left: ["b.ts", 'export const on = () => flags.isEnabled("features.newCheckout");\n'],
+    },
+  ])("doesn't match the other spelling in a $adapter project", async ({ left: [name, text], ...use }) => {
+    expect((await leftovers({ [name]: text }, use)).findings).toEqual([]);
+    // The other spelling was discovered, so only the adapter's say kept it out.
+    const ctx = projectContext(use.adapter as "dotnet" | "generic", tmp, {
+      methods: ["IsEnabled", "isEnabled"],
+      attributes: ["FeatureGate"],
+    });
+    const found = await getAdapter(ctx.project.adapter).discover(ctx);
+    expect(found.map((c) => c.flag)).toContain("features.newCheckout");
   });
 
   it("warns about a placeholder in a comment", async () => {

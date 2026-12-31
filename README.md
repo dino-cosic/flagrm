@@ -470,8 +470,9 @@ placeholders, and boolean settings of `application*` and `bootstrap*` files
 under a `features`, `feature-flags` or `toggles` section.
 `leftovers` also fails on the flag under Spring's other spellings:
 `FEATURES_NEWCHECKOUT` and `FEATURES_NEW_CHECKOUT`, `features.newCheckout` in a
-configuration file, and inside a longer string `${features.new-checkout}` (also
-with `:true` or `:false`) or `features.new-checkout=true` (or `=false`).
+configuration file, annotation or flag check, and inside a longer string `${features.new-checkout}` (also
+with `:true` or `:false`) or `features.new-checkout=true` (or `=false`, also
+as `features.newCheckout`).
 
 Known limits:
 
@@ -480,6 +481,8 @@ Known limits:
 - `leftovers` does not see an `ENV` line in a Dockerfile, or a placeholder with
   another default, such as `${features.new-checkout:${OTHER}}`. Search for
   these yourself.
+- `env.getProperty("features.newCheckout")` and other code that reads the
+  camelCase spelling is not seen, unless it is one of the flag checks above.
 - In nested YAML, keys outside the sections above are neither listed nor
   reported as leftovers.
 - `@ConfigurationProperties` fields and their getters are not followed.

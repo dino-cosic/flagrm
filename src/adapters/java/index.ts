@@ -78,18 +78,20 @@ function configLines(p: DetectedProject, cwd: string): string[] {
 /**
  * The environment variables Spring binds `features.new-checkout` to, and how the property
  * is written inside a longer string (`@ConditionalOnExpression`, SpEL, XML, test
- * properties). Without a dot, the name alone would match unrelated words.
+ * properties). Spring also binds `features.newCheckout`, which counts when it is set.
+ * Without a dot, the name alone would match unrelated words.
  */
 function springSpellings(flag: string): string[] {
   if (!flag.includes(".")) return [];
   const variables = [flag.replace(/-/g, ""), flag.replace(/-/g, "_")].map((s) => s.replace(/\./g, "_").toUpperCase());
+  const camel = flag.replace(/-+([a-z0-9])/g, (_, next: string) => next.toUpperCase());
   return [
     ...new Set(variables),
     `\${${flag}}`,
     `\${${flag}:true}`,
     `\${${flag}:false}`,
-    `${flag}=true`,
-    `${flag}=false`,
+    // Once when there is no dash to fold.
+    ...new Set([`${flag}=true`, `${flag}=false`, `${camel}=true`, `${camel}=false`]),
   ];
 }
 

@@ -82,12 +82,13 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
   // it is this flag's when spelled like it, unless it could be another flag's too.
   const key = camelKey(v.flag);
   const shared = candidates.some((c) => !c.camelCased && c.flag !== v.flag && camelKey(c.flag) === key);
-  // A setting under another spelling of the same property (`newCheckout` for `new-checkout`), where the
-  // project's adapter says both bind alike.
+  // A setting, annotation or call under another spelling of the same property (`newCheckout` for
+  // `new-checkout`), where the project's adapter says both bind alike.
   const sameProperty = (c: FlagCandidate) => {
     const adapter = v.projects.find((p) => p.ctx.name === c.project)?.adapter;
     const own = new Set(adapter?.configKeys?.(v.flag));
-    return c.source === "config" && (adapter?.configKeys?.(c.flag).some((key) => own.has(key)) ?? false);
+    const bound = c.source === "config" || c.source === "attribute" || c.source === "eval";
+    return bound && (adapter?.configKeys?.(c.flag).some((key) => own.has(key)) ?? false);
   };
   for (const c of candidates) {
     if (c.flag !== v.flag && !sameProperty(c) && !(c.camelCased && c.flag === key && !shared)) continue;
