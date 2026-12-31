@@ -8,6 +8,9 @@ import type { Adapter } from "../../core/adapter.js";
 import { ADAPTER_DEFAULTS } from "../../core/adapter-defaults.js";
 import { SOURCE_IGNORE_GLOBS } from "../../core/scan.js";
 import { discoverGeneric } from "../generic/discover.js";
+import { lexicalFlow } from "../shared/lexical-flow.js";
+import { goLanguage } from "./flow.js";
+import { goUnusedDiagnostics } from "./unused.js";
 
 export const GO_GLOBS = [
   "**/*.go",
@@ -40,4 +43,6 @@ export const goAdapter: Adapter = {
   logNamesTests: (command) => /\bgo\s+test\b/.test(command) && /(?<![\w-])--?json\b/.test(command),
   resultsHint: () => "use `go test -json`: its log names every test, so no testResults is needed",
   discover: async (ctx) => discoverGeneric(ctx),
+  flow: (ctx, flags) => lexicalFlow(ctx, flags, goLanguage),
+  unusedDiagnostics: goUnusedDiagnostics,
 };
