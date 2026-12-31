@@ -95,7 +95,7 @@ describe.skipIf(!jest && !required)("Jest", () => {
   };
 
   it("passes the golden removal, with the OFF test under deleted", { timeout: 120_000 }, async () => {
-    expect(jest, "jest is not installed: npm install --no-save jest@29").toBe(true);
+    expect(jest, "jest is not installed: npm install --no-save jest@29.7.0").toBe(true);
     const report = await (await removed(adjust)).verify();
     expect(report.checks.filter((c) => c.status === "fail")).toEqual([]);
     expect(check(report, "tests")?.status).toBe("pass");
