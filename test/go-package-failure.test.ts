@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { genericAdapter } from "../src/adapters/generic/index.js";
 import { goAdapter } from "../src/adapters/go/index.js";
 import { compareTests } from "../src/core/verify/commands.js";
 import { parseTestLog } from "../src/core/verify/log-results.js";
@@ -11,13 +12,13 @@ const results = (...lines: string[]) => parseTestLog(lines.join("\n"));
 const broken = () => results(event("start"), event("fail"));
 const test = (name: string, outcome: string) => [event("run", name), event(outcome, name)];
 
-function compare(now: ReturnType<typeof results>) {
+function compare(now: ReturnType<typeof results>, adapter = goAdapter, before = broken()) {
   const run = { project: "shop", check: "test", command: "go test -json ./...", durationMs: 0 };
   const v = {
     root: "/nowhere",
-    projects: [{ adapter: goAdapter, ctx: { name: "shop", root: "/nowhere" } }],
+    projects: [{ adapter, ctx: { name: "shop", root: "/nowhere" } }],
     runs: [{ ...run, exitCode: 0, results: now }],
-    baseline: { git: { sha: null }, names: [], checks: [{ ...run, exitCode: 1, results: broken() }] },
+    baseline: { git: { sha: null }, names: [], checks: [{ ...run, exitCode: 1, results: before }] },
     originalConfigChanges: [],
   } as unknown as Parameters<typeof compareTests>[0];
   return compareTests(v)[0];
@@ -28,6 +29,29 @@ describe("a package that failed as a whole at the baseline", () => {
     const c = compare(results(event("start"), ...test("TestA", "pass"), event("pass")));
     expect(c.removed).toEqual([]);
     expect(c.unexplained).toEqual([]);
+  });
+
+  it("is explained on any adapter that reads the events", () => {
+    const c = compare(results(event("start"), ...test("TestA", "pass"), event("pass")), genericAdapter);
+    expect(c.unexplained).toEqual([]);
+  });
+
+  it.each([
+    ["TRX", "Shop.Tests.Cart", "Shop.Tests.CartTotal › adds"],
+    ["TRX method", "Shop.Tests.Cart", "Shop.Tests.Cart.Total"],
+    ["JUnit", "shop.Cart › adds", "shop.Cart › adds › twice"],
+  ])("does not swallow a %s test that only looks like a prefix of another", (_kind, lost, other) => {
+    const files = (names: string[], failedNames: string[]) => ({
+      total: names.length,
+      passed: names.length - failedNames.length,
+      failed: failedNames.length,
+      skipped: 0,
+      names,
+      failedNames,
+      files: [],
+    });
+    const c = compare(files([other], []), genericAdapter, files([lost], [lost]));
+    expect(c.removed).toContain(lost);
   });
 
   it.each([

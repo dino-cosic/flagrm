@@ -119,6 +119,20 @@ export function diffTestNames(before: string[], after: string[]): { removed: str
 }
 
 /**
+ * Failures of the baseline that stand for a whole suite (a Go package that
+ * didn't compile is a failed test under its own name) and whose tests run now:
+ * there are results under that name and neither it nor any of them failed.
+ */
+export function recoveredSuites(before: TestRunResults, after: TestRunResults): Set<string> {
+  const owners = (names: string[]) =>
+    new Set(names.flatMap((n) => (n.includes(JUNIT_SEPARATOR) ? [n.slice(0, n.indexOf(JUNIT_SEPARATOR))] : [])));
+  const ran = owners(after.names);
+  const failing = owners(after.failedNames);
+  const failed = new Set(after.failedNames);
+  return new Set(before.failedNames.filter((n) => ran.has(n) && !failing.has(n) && !failed.has(n)));
+}
+
+/**
  * Split the tests failing now into the ones that already failed at the
  * baseline (`known`) and the rest (`new`). Names are compared without TRX
  * data-row arguments, counting rows per test: a theory whose OFF row failed at
