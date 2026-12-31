@@ -356,7 +356,7 @@ export function testsCheck(v: VerifyContext, comparisons: TestComparison[]): Che
     }
     if (hasTestNames(run.results) && ctx) {
       for (const file of changedTestFiles(v, ctx.root)) {
-        if (testFileRan(file, ctx.root, run.results.names)) continue;
+        if (!declaresTests(file) || testFileRan(file, ctx.root, run.results.names)) continue;
         findings.push({
           severity: "warn",
           message:
@@ -396,6 +396,23 @@ function changedTestFiles(v: VerifyContext, root: string): string[] {
     .map((rel) => path.join(v.root, rel))
     .filter((file) => !path.relative(root, file).startsWith(".."))
     .filter((file) => isTestPath(path.relative(root, file)) && fs.existsSync(file));
+}
+
+/** Code, and `*.spec.*`/`*.test.*` files whatever they are written in: what a test command can run. */
+const RUNNABLE =
+  /\.(?:spec|test)\.[^./\\]+$|\.(?:[cm]?[jt]sx?|vue|svelte|cs|razor|fsx?|vb|go|py|rb|java|kts?|scala|rs|php|swift|dart|exs?|cc?|cpp|hpp|h)$/;
+
+/** Go and Python tests are recognizably declared; a file there without one (`conftest.py`) only helps others. */
+const TEST_DECLARATION: Record<string, RegExp> = {
+  ".go": /^func\s+(?:\([^)]*\)\s*)?(?:Test|Fuzz|Example)\w*\s*\(/m,
+  ".py": /^\s*(?:async\s+)?def\s+test\w*\s*\(/m,
+};
+
+/** Whether "none of its tests ran" can be said about a changed file in a test folder. */
+function declaresTests(file: string): boolean {
+  if (!RUNNABLE.test(file)) return false;
+  const declaration = TEST_DECLARATION[path.extname(file)];
+  return !declaration || declaration.test(fs.readFileSync(file, "utf8"));
 }
 
 /**
