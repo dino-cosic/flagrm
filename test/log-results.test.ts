@@ -121,3 +121,183 @@ describe("parseTestLog", () => {
     expect(parseTestLog(line)).toBeUndefined();
   });
 });
+
+// Samples written from Go's documentation, not from a real run: the event fields of `go doc test2json`,
+// and the `build-output` / `build-fail` events and `FailedBuild` of the Go 1.24 release notes.
+// Unverified until CI's toolchains job runs real Go.
+const event = (Action: string, fields: Record<string, unknown> = {}) =>
+  JSON.stringify({ Time: "2026-12-01T10:00:00.1Z", Action, ...fields });
+const out = (Package: string, Output: string, Test?: string) => event("output", { Package, Test, Output });
+const done = (Action: "pass" | "fail" | "skip", Package: string, Test?: string) =>
+  event(Action, { Package, Test, Elapsed: 0.01 });
+const run = (Package: string, Test: string) => event("run", { Package, Test });
+const test = (Package: string, Test: string, outcome: "pass" | "fail" | "skip") => [
+  run(Package, Test),
+  out(Package, `=== RUN   ${Test}\n`, Test),
+  done(outcome, Package, Test),
+];
+const go = (...lines: Array<string | string[]>) => `$ go test -json ./...\n${lines.flat().join("\n")}\n`;
+
+const CART = "example.com/shop/cart";
+const ORDER = "example.com/shop/order";
+const named = (pkg: string, name: string) => `${pkg} › ${name}`;
+
+/** A package that doesn't compile, as Go 1.24 and later report it. */
+const brokenSince124 = [
+  JSON.stringify({
+    ImportPath: `${ORDER} [${ORDER}.test]`,
+    Action: "build-output",
+    Output: `# ${ORDER} [${ORDER}.test]\n`,
+  }),
+  JSON.stringify({
+    ImportPath: `${ORDER} [${ORDER}.test]`,
+    Action: "build-output",
+    Output: "order/order.go:3:2: undefined: X\n",
+  }),
+  JSON.stringify({ ImportPath: `${ORDER} [${ORDER}.test]`, Action: "build-fail" }),
+  event("start", { Package: ORDER }),
+  out(ORDER, `FAIL\t${ORDER} [build failed]\n`),
+  event("fail", { Package: ORDER, Elapsed: 0, FailedBuild: `${ORDER} [${ORDER}.test]` }),
+];
+
+/** The same before Go 1.24: the compiler writes plain text to stderr. */
+const brokenBefore124 = [
+  `# ${ORDER} [${ORDER}.test]`,
+  "order/order.go:3:2: undefined: X",
+  event("start", { Package: ORDER }),
+  out(ORDER, `FAIL\t${ORDER} [build failed]\n`),
+  event("fail", { Package: ORDER, Elapsed: 0 }),
+];
+
+describe("parseTestLog with go test -json", () => {
+  const parse = (...lines: Array<string | string[]>) => parseTestLog(go(...lines));
+
+  it("names every test and subtest by package, without marking the results as read from a log", () => {
+    const r = parse(
+      event("start", { Package: CART }),
+      run(CART, "TestPrice"),
+      test(CART, "TestPrice/off", "fail"),
+      test(CART, "TestPrice/express_off", "pass"),
+      done("fail", CART, "TestPrice"),
+      test(CART, "TestSkipped", "skip"),
+      out(CART, "FAIL\n"),
+      done("fail", CART),
+    );
+    expect(r).toEqual({
+      total: 4,
+      passed: 1,
+      failed: 2,
+      skipped: 1,
+      names: [
+        named(CART, "TestPrice"),
+        named(CART, "TestPrice/off"),
+        named(CART, "TestPrice/express_off"),
+        named(CART, "TestSkipped"),
+      ],
+      failedNames: [named(CART, "TestPrice"), named(CART, "TestPrice/off")],
+      files: [],
+    });
+  });
+
+  it("keeps the tests of interleaved packages apart", () => {
+    const r = parse(
+      run(CART, "TestA"),
+      run(ORDER, "TestA"),
+      done("fail", ORDER, "TestA"),
+      done("pass", CART, "TestA"),
+      done("pass", CART),
+      done("fail", ORDER),
+    );
+    expect(r?.failedNames).toEqual([named(ORDER, "TestA")]);
+    expect(r?.passed).toBe(1);
+  });
+
+  it("reads a cached package, whose events have no time, and one without tests", () => {
+    const cached = [
+      `{"Action":"start","Package":"${CART}"}`,
+      `{"Action":"run","Package":"${CART}","Test":"TestA"}`,
+      `{"Action":"pass","Package":"${CART}","Test":"TestA","Elapsed":0}`,
+      `{"Action":"output","Package":"${CART}","Output":"ok  \\t${CART}\\t(cached)\\n"}`,
+      `{"Action":"pass","Package":"${CART}","Elapsed":0}`,
+    ];
+    const empty = [out(ORDER, `?   \t${ORDER}\t[no test files]\n`), done("skip", ORDER)];
+    expect(parse(cached, empty)).toMatchObject({ total: 1, passed: 1, failed: 0, skipped: 0 });
+  });
+
+  it("counts each run of -count=2", () => {
+    const r = parse(test(CART, "TestA", "pass"), test(CART, "TestA", "fail"), done("fail", CART));
+    expect(r).toMatchObject({ total: 2, passed: 1, failed: 1 });
+  });
+
+  it.each([
+    ["since Go 1.24", brokenSince124],
+    ["before Go 1.24", brokenBefore124],
+    ["without any event for it, as older versions printed it", [`FAIL\t${ORDER} [build failed]`]],
+    ["for a setup failure", [`FAIL\t${ORDER} [setup failed]`]],
+  ])("records a package that doesn't compile as a failed test (%s)", (_name, broken) => {
+    const r = parse(test(CART, "TestA", "pass"), done("pass", CART), broken);
+    expect(r).toMatchObject({ total: 2, passed: 1, failed: 1, failedNames: [ORDER] });
+  });
+
+  it("records a package that panics or fails in TestMain, and keeps the tests that never finished", () => {
+    expect(parse(out(ORDER, "panic: boom\n"), done("fail", ORDER))?.failedNames).toEqual([ORDER]);
+    // All tests passed, then TestMain exits 1.
+    expect(parse(test(ORDER, "TestA", "pass"), done("fail", ORDER))?.failedNames).toEqual([ORDER]);
+    // log.Fatal in one test: it gets no result of its own.
+    const fatal = parse(
+      test(ORDER, "TestKnown", "fail"),
+      run(ORDER, "TestFatal"),
+      out(ORDER, "fatal\n", "TestFatal"),
+      done("fail", ORDER),
+    );
+    expect(fatal?.failedNames).toEqual([named(ORDER, "TestKnown"), named(ORDER, "TestFatal")]);
+  });
+
+  it("takes a package without a result for failed: the run was cut off", () => {
+    const cut = go(
+      test(CART, "TestA", "fail"),
+      done("fail", CART),
+      test(ORDER, "TestDone", "pass"),
+      run(ORDER, "TestRunning"),
+    );
+    const truncated = `${cut}{"Time":"2026-12-01T10:00:00.1Z","Action":"fail","Pack`;
+    expect(parseTestLog(truncated)?.failedNames).toEqual([named(CART, "TestA"), named(ORDER, "TestRunning"), ORDER]);
+  });
+
+  it("skips lines that aren't events", () => {
+    const r = parse(
+      "go: downloading example.com/x v1.0.0",
+      "{not json",
+      test(CART, "TestA", "pass"),
+      done("pass", CART),
+    );
+    expect(r).toMatchObject({ total: 1, passed: 1 });
+  });
+
+  it("still reads what another command of the same log reports", () => {
+    const r = parse(test(CART, "TestA", "pass"), done("pass", CART), [
+      "  ● Cart › places the order",
+      "Tests:       1 failed, 2 passed, 3 total",
+    ]);
+    expect(r).toMatchObject({
+      total: 4,
+      passed: 3,
+      failed: 1,
+      failedNames: ["Cart › places the order"],
+    });
+  });
+
+  it.each([
+    ['{"Action":"deploy","Package":"web"}'],
+    ['{"Action":"fail","package":"web"}'],
+    ['{"Action":"fail"}'],
+    ['{"level":"error","Action":"fail","Package":"web"}'],
+    ['  {"Action":"fail","Package":"web"}'],
+    ['{"Time":"2026-12-01T10:00:00Z","level":"info","message":"started"}'],
+    ['[{"Action":"fail","Package":"web"}]'],
+  ])("doesn't take other JSON lines for Go's: %s", (line) => {
+    expect(parseTestLog(line)).toBeUndefined();
+    const jest = ["  ● A › b", "Tests:       1 failed, 1 total"].join("\n");
+    expect(parseTestLog(`${line}\n${jest}`)).toEqual(parseTestLog(jest));
+  });
+});
