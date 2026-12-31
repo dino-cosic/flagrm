@@ -10,8 +10,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { flagWords, words } from "../flag-words.js";
 import { fileAt } from "../git.js";
-import { computeCodeMask, escapeRegExp, isTestPath } from "../scan.js";
+import { memo } from "../memo.js";
+import { computeCodeMask, computeCommentMask, escapeRegExp, isTestPath } from "../scan.js";
+import { bracketPairs, lineLiterals, literalReader, templateReader } from "../text-utils.js";
 import type { RecordedName } from "../types.js";
+import { commentedOut, removedDeclaration, type TestLocation } from "./test-declarations.js";
 import { JUNIT_SEPARATOR, testKey } from "./test-results.js";
 
 export interface RemovedTests {
@@ -27,6 +30,8 @@ export interface RemovedTests {
 export interface RemovedTestsContext {
   /** Config root; `changedFiles` are relative to it. */
   root: string;
+  /** The directory the project's test command runs in; `root` when absent. */
+  projectRoot?: string;
   /** Baseline commit, to read changed test files as they were. */
   sha?: string | null;
   changedFiles?: string[];
@@ -49,10 +54,11 @@ export function classifyRemovedTests(
   const out: RemovedTests = { deleted: [], renamed: [], excludedByConfig: [], unexplained: [] };
   const renamedTo = matchRenames(removed, added, flagWords(ctx.names));
   const stillRuns = new Set(afterNames.map(testKey));
+  const location = { root: ctx.root, projectRoot: ctx.projectRoot ?? ctx.root, changed: files };
   for (const name of removed) {
     const to = renamedTo.get(testKey(name));
     if (to) out.renamed.push({ from: name, to });
-    else if (isDeleted(name, stillRuns.has(testKey(name)), files)) out.deleted.push(name);
+    else if (isDeleted(name, stillRuns.has(testKey(name)), files, location)) out.deleted.push(name);
     else if (ctx.testConfigChanged) out.excludedByConfig.push(name);
     else out.unexplained.push(name);
   }
@@ -137,10 +143,12 @@ function changedTestFiles(ctx: RemovedTestsContext, includeNew = false): Changed
 
 /**
  * Whether a changed test file had this test at the baseline and the edit
- * removed it: the method or title is gone, or (a data row whose test still
- * runs) the file still has it but with fewer rows.
+ * removed it. Go, Java and Python tests are read from their declaration.
+ * Otherwise the method or title is gone, or (a data row whose test still
+ * runs) the file still has it but with fewer rows, or it is no longer
+ * declared under the name the results join from several titles.
  */
-function isDeleted(name: string, keyStillRuns: boolean, files: ChangedTestFile[]): boolean {
+function isDeleted(name: string, keyStillRuns: boolean, files: ChangedTestFile[], location: TestLocation): boolean {
   const { owner, own } = split(testKey(name));
   const ownerName = owner.split(/[.+/\\ ]/).pop() ?? "";
   const junit = name.includes(JUNIT_SEPARATOR);
@@ -148,14 +156,65 @@ function isDeleted(name: string, keyStillRuns: boolean, files: ChangedTestFile[]
     junit
       ? text.includes(own)
       : new RegExp(`\\b${escapeRegExp(own)}\\b`).test(text) && (!ownerName || text.includes(ownerName));
-  return files.some(
-    (f) =>
+  return files.some((f) => {
+    // JavaScript titles are read from the whole name, the others from the name without its owner.
+    if (commentedOut(/\.[cm]?[jt]sx?$/.test(f.rel) ? name : own, f)) return false;
+    if (/\.(?:go|py|java)$/.test(f.rel)) return removedDeclaration(owner, own, f, location);
+    const textRemoved =
       has(f.before) &&
       (f.now === undefined ||
         !has(f.now) ||
-        (keyStillRuns && dataRows(f.now, own, junit) < dataRows(f.before, own, junit))),
-  );
+        (keyStillRuns && dataRows(f.now, own, junit) < dataRows(f.before, own, junit)));
+    return textRemoved || (junit && /\.[cm]?[jt]sx?$/.test(f.rel) && jsDeclarationRemoved(name, f));
+  });
 }
+
+/** A literal's content without the escapes that only depend on its quotes. */
+export const unescapeQuotes = (literal: string) => literal.replace(/\\(["'`])/g, "$1");
+
+/**
+ * Whether a JavaScript test is declared fewer times now. Result names join
+ * the `describe` titles with Vitest's ` > ` or Jest's ` › `, and may lead
+ * with the file's path. The title must also occur less often as a string: a
+ * test that moved into a helper or a form `JS_TEST` doesn't know is still there.
+ */
+function jsDeclarationRemoved(name: string, file: ChangedTestFile): boolean {
+  const titles = name.split(/ [>›] /);
+  if (/\.[cm]?[jt]sx?$/.test(titles[0])) {
+    if (file.rel !== titles[0] && !file.rel.endsWith(`/${titles[0]}`)) return false;
+    titles.shift();
+  }
+  const { before, now } = jsIndex(file);
+  const wanted = titles.join(JUNIT_SEPARATOR);
+  const last = titles[titles.length - 1];
+  const fewerNow = (of: (side: JsIndex) => Map<string, number>, key: string) =>
+    (of(now).get(key) ?? 0) < (of(before).get(key) ?? 0);
+  return fewerNow((side) => side.declared, wanted) && fewerNow((side) => side.spelled, last);
+}
+
+/** How often a file declares each test and spells each string outside comments. */
+interface JsIndex {
+  declared: Map<string, number>;
+  spelled: Map<string, number>;
+}
+
+const tally = (values: string[]) => {
+  const out = new Map<string, number>();
+  for (const value of values) out.set(value, (out.get(value) ?? 0) + 1);
+  return out;
+};
+
+const jsIndex = memo((file: ChangedTestFile) => {
+  const index = (text: string): JsIndex => {
+    const code = computeCommentMask(text);
+    const strings = [...lineLiterals(text)].filter((l) => code[l.index]);
+    return {
+      declared: tally(jsTests(text).map(unescapeQuotes)),
+      spelled: tally(strings.map((l) => unescapeQuotes(l.content))),
+    };
+  };
+  return { before: index(file.before), now: index(file.now ?? "") };
+});
 
 /** xUnit (`InlineData`, `[Bit]AutoData(...)` with values), NUnit and MSTest attributes that each add a data row. */
 const DATA_ROW = /\b(?:\w*InlineData|\w*AutoData|TestCase|DataRow)\s*\(/g;
@@ -183,22 +242,72 @@ function dataRows(text: string, own: string, junit: boolean): number {
 
 // --- declarations ----------------------------------------------------------------
 
-const JS_TEST =
-  /(?<![\w$.])(describe|fdescribe|xdescribe|context|suite|it|fit|xit|test)(?:\.(?:only|skip|todo))?(?:\.each\s*(?:\([\s\S]*?\)|`[\s\S]*?`))?\s*\(\s*(['"`])((?:\\.|(?!\2)[^\\])*)\2/g;
+const JS_CALL = /(?<![\w$.])(?:describe|fdescribe|xdescribe|context|suite|it|fit|xit|test)/g;
+const SPACE = /\s*/y;
+const WORD = /[\w$]*/y;
+/** Modifiers between a call's name and its title: plain, with a table of rows, or with a condition. */
+const PLAIN_MODIFIERS = new Set(["concurrent", "sequential", "shuffle", "fails", "failing", "only", "skip", "todo"]);
+const ROW_MODIFIERS = new Set(["each", "for"]);
+const CONDITION_MODIFIERS = new Set(["skipIf", "runIf"]);
+
+/** The sticky pattern's match at `at`, empty when there is none. */
+function read(pattern: RegExp, text: string, at: number): string {
+  pattern.lastIndex = at;
+  return pattern.exec(text)?.[0] ?? "";
+}
+
+/**
+ * The `describe`, `it` and `test` calls with a literal title, comments and
+ * strings left out. The modifiers are walked one by one, argument lists by
+ * their matching bracket: a regex that looks for the title past them
+ * backtracks exponentially.
+ */
+function* jsCalls(text: string, code: Uint8Array) {
+  const pairs = bracketPairs(text, code);
+  const literal = literalReader(text, "any");
+  const skip = (at: number) => at + read(SPACE, text, at).length;
+  /** After the argument list opening at `at`; undefined when there is none or it is unbalanced. */
+  const afterList = (at: number) => (text[at] === "(" && pairs[at] > at ? pairs[at] + 1 : undefined);
+  const afterTemplate = templateReader(text);
+  /** After the modifier whose name starts at `at`. */
+  const afterModifier = (at: number) => {
+    const word = read(WORD, text, at);
+    const end = at + word.length;
+    if (PLAIN_MODIFIERS.has(word)) return end;
+    const args = skip(end);
+    if (CONDITION_MODIFIERS.has(word)) return afterList(args);
+    if (!ROW_MODIFIERS.has(word)) return undefined;
+    return text[args] === "`" ? afterTemplate(args) : afterList(args);
+  };
+
+  let done = 0;
+  for (const m of text.matchAll(JS_CALL)) {
+    if (m.index < done || !code[m.index]) continue;
+    let at: number | undefined = skip(m.index + m[0].length);
+    while (at !== undefined && text[at] === ".") {
+      const end = afterModifier(skip(at + 1));
+      at = end === undefined ? undefined : skip(end);
+    }
+    if (at === undefined || text[at] !== "(") continue;
+    const title = literal(skip(at + 1));
+    if (!title) continue;
+    done = title.end;
+    yield { call: m[0], index: m.index, title: title.content };
+  }
+}
 
 /** `it`/`test` titles prefixed with the titles of the `describe` blocks around them (by brace depth over code). */
-function jsTests(text: string): string[] {
+export function jsTests(text: string): string[] {
   const code = computeCodeMask(text);
   const out: string[] = [];
   const open: Array<{ title: string; depth: number }> = [];
   let depth = 0;
   let pos = 0;
-  for (const m of text.matchAll(JS_TEST)) {
-    if (!code[m.index]) continue;
+  for (const m of jsCalls(text, code)) {
     for (; pos < m.index; pos++) if (code[pos]) depth += text[pos] === "{" ? 1 : text[pos] === "}" ? -1 : 0;
     while (open.length && open[open.length - 1].depth >= depth) open.pop();
-    if (/describe|context|suite/.test(m[1])) open.push({ title: m[3], depth });
-    else out.push([...open.map((d) => d.title), m[3]].join(JUNIT_SEPARATOR));
+    if (/describe|context|suite/.test(m.call)) open.push({ title: m.title, depth });
+    else out.push([...open.map((d) => d.title), m.title].join(JUNIT_SEPARATOR));
   }
   return out;
 }

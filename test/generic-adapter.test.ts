@@ -1,17 +1,12 @@
-import { execFileSync } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { declaredName } from "../src/adapters/generic/text.js";
-import { discoverNames, writeBaseline } from "../src/core/baseline.js";
 import { loadConfig, type ToolConfig } from "../src/core/config.js";
-import { gitState } from "../src/core/git.js";
 import { buildInventory } from "../src/core/inventory.js";
 import { resolveProjects } from "../src/core/registry.js";
-import type { CheckId, VerifyReport } from "../src/core/types.js";
-import { verifyFlag } from "../src/core/verify/index.js";
+import type { VerifyReport } from "../src/core/types.js";
+import { removal } from "./support/removal.js";
 
 // The generic adapter on test/fixtures/generic-go.
 
@@ -19,20 +14,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.resolve(HERE, "fixtures", "generic-go");
 const FLAG = "new-checkout";
 
-let tmp: string;
-
-beforeEach(() => {
-  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "flagrm-generic-")));
-});
-
-afterEach(() => {
-  fs.rmSync(tmp, { recursive: true, force: true });
-});
-
-function workspace(dir: string, adjust?: (config: ToolConfig) => void) {
-  const config = loadConfig({}, dir);
-  adjust?.(config);
-  return resolveProjects(config);
+function workspace(dir: string) {
+  return resolveProjects(loadConfig({}, dir));
 }
 
 describe("generic list on the Go fixture", () => {
@@ -75,38 +58,13 @@ describe("declaredName", () => {
 // ---------------------------------------------------------------------------
 
 describe("verify on the Go fixture", () => {
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: tmp, encoding: "utf8" });
-
-  beforeEach(() => {
-    fs.cpSync(path.join(FIXTURE, "before"), tmp, { recursive: true });
-    fs.writeFileSync(path.join(tmp, ".gitignore"), ".flagrm/\n");
-    git("init", "-q");
-    git("add", "-A");
-    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "before");
-  });
-
-  function applyAfter(): void {
-    const after = path.join(FIXTURE, "after");
-    for (const rel of git("ls-files").split("\n").filter(Boolean)) {
-      if (rel !== ".gitignore" && !fs.existsSync(path.join(after, rel))) fs.rmSync(path.join(tmp, rel));
-    }
-    fs.cpSync(after, tmp, { recursive: true });
-  }
-
-  async function verify(
-    adjust?: (config: ToolConfig) => void,
-    skip: CheckId[] = [],
-    reuse = true,
-  ): Promise<VerifyReport> {
-    return (await verifyFlag(tmp, workspace(tmp, adjust), FLAG, { skip, reuse })).report;
-  }
-
   const status = (report: VerifyReport) => Object.fromEntries(report.checks.map((c) => [c.id, c.status]));
 
   it("passes on the golden after/ copy with no commands configured", async () => {
-    writeBaseline(tmp, FLAG, workspace(tmp), gitState(tmp), undefined, await discoverNames(workspace(tmp), FLAG));
-    applyAfter();
-    const report = await verify(undefined, ["build", "tests"]);
+    const run = removal("generic-go", FLAG);
+    await run.baseline({ checks: false });
+    run.applyAfter();
+    const report = await run.verify(["build", "tests"]);
     expect(status(report)).toEqual({
       leftovers: "pass",
       "dead-code": "skipped",
@@ -128,22 +86,15 @@ describe("verify on the Go fixture", () => {
       process.env.GO_BUILD_EXIT = String(build);
       process.env.GO_TEST_EXIT = String(test);
     };
-    writeBaseline(
-      tmp,
-      FLAG,
-      workspace(tmp, commands),
-      gitState(tmp),
-      undefined,
-      await discoverNames(workspace(tmp), FLAG),
-    );
-    applyAfter();
+    const run = removal("generic-go", FLAG, commands);
+    await run.baseline({ checks: false });
+    run.applyAfter();
     try {
       exits(0, 0);
-      const ok = await verify(commands);
+      const ok = await run.verify();
       expect(status(ok)).toMatchObject({ build: "pass", tests: "pass" });
       exits(1, 2);
-      // The exit codes come from the environment, outside the tree: don't reuse the passing run.
-      const broken = await verify(commands, [], false);
+      const broken = await run.verify();
       expect(status(broken)).toMatchObject({ build: "fail", tests: "fail" });
       expect(broken.status).toBe("fail");
     } finally {

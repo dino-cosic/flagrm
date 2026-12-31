@@ -6,6 +6,37 @@ All notable changes to this project are documented here. The format follows
 says what a minor release won't break. Before 1.0, a minor version could
 contain breaking changes.
 
+## Unreleased
+
+### Fixed
+
+- A test run that hits `timeout` or is killed by a signal, or whose command the
+  shell can no longer run (exit 126 or 127), now fails `tests`. It passed with a
+  warning when every failure it had recorded was known at the baseline, though
+  other tests may never have run. Another setup problem the baseline didn't have
+  now adds a warning that names it.
+- `verify` no longer warns that a results file of the default Jest or Vitest
+  test command, under `.flagrm/test-results/`, changed since the baseline.
+- `verify` lists a deleted test under `deleted` also when its name in the
+  results joins several titles (Vitest's `Cart > old flow`, a Jest test in
+  nested `describe` blocks) or another test's name starts with it, in
+  `angular` and `generic` projects too.
+- Go, Java and Python tests are matched by their declaration, in their own
+  file: a removed subtest or parameterized row counts as deleted, and a
+  deletion elsewhere no longer explains a test that stopped running. When a
+  declaration can't be read with certainty (rows that live elsewhere, an edit
+  that only moves or reformats), the test stays unexplained. So does a
+  test that was commented out. A Go
+  test is found through the module path in `go.mod`. The short
+  and relative classnames that some JUnit reporters write are read too, unless
+  two packages with tests share the name. So is
+  the shorter module path pytest writes when its root directory is below the
+  project, unless two test files end with it.
+- The warning that none of a changed file's tests ran is no longer given for
+  data, configuration, documents, snapshots or images, or for Go and Python
+  files that declare no test
+  (`conftest.py`).
+
 ## [1.1.1] - 2026-11-22
 
 ### Fixed

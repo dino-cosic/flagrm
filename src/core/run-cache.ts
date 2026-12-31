@@ -56,7 +56,7 @@ export function plannedRuns(projects: Workspace, only: ReadonlyArray<CheckRun["c
 }
 
 /**
- * Save a passing full verify's runs; never a set with a setup problem, which would come back on every rerun,
+ * Save a passing full verify's runs; never a set with a setup problem or a run cut short, which would come back on every rerun,
  * nor runs that were themselves reused: the set they came from keeps its own flag and time.
  * The logs are copied next to `runs.json`, so a later verify overwriting its own logs leaves the saved set whole.
  */
@@ -68,7 +68,7 @@ export function saveRuns(
   runs: CheckRun[],
   createdAt = new Date().toISOString(),
 ): void {
-  if (runs.some((r) => r.failure || r.reused)) return;
+  if (runs.some((r) => r.failure || r.interrupted || r.reused)) return;
   const file = runsPath(root, flag);
   const logDir = path.join(path.dirname(file), "saved");
   fs.mkdirSync(logDir, { recursive: true });

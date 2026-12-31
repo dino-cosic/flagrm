@@ -9,7 +9,7 @@
 import path from "node:path";
 import ts from "typescript";
 import type { ReadText } from "../../core/file-text.js";
-import type { Holder, TsFile } from "./holders.js";
+import type { Holder, TsFile } from "../typescript/holders.js";
 
 interface ComponentInfo {
   file: TsFile;

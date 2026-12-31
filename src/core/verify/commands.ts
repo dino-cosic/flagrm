@@ -12,7 +12,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { templateCheckGap } from "../command-gaps.js";
+import { buildGaps } from "../command-gaps.js";
 import { projectCommands } from "../config-snapshot.js";
 import { errorExcerpt, logLines, looksLikeError } from "../logs.js";
 import { escapeRegExp, isTestPath } from "../scan.js";
@@ -33,7 +33,7 @@ function failedRunFindings(run: CheckRun): CheckFinding[] {
   const findings: CheckFinding[] = [
     {
       severity: "fail",
-      message: `\`${run.command}\` exited with ${run.exitCode} (log: ${run.log})`,
+      message: `\`${run.command}\` ${run.interrupted ? `did not finish: ${run.interrupted}` : `exited with ${run.exitCode}`} (log: ${run.log})`,
       project: run.project,
       file: run.log,
     },
@@ -64,12 +64,14 @@ export function buildCheck(v: VerifyContext): CheckResult {
   findings.push(...configFindings(v, "build"));
   for (const run of runs) {
     const project = v.projects.find(({ ctx }) => ctx.name === run.project);
-    const gap = project && templateCheckGap(project.adapter, run.command);
-    if (!gap) continue;
-    const templates = (v.changedFiles ?? [])
-      .filter((rel) => rel.endsWith(".html"))
-      .filter((rel) => !path.relative(project.ctx.root, path.join(v.root, rel)).startsWith(".."));
-    if (templates.length) findings.push({ severity: "warn", message: gap, project: run.project });
+    if (!project) continue;
+    const changed = (v.changedFiles ?? []).filter(
+      (rel) => !path.relative(project.ctx.root, path.join(v.root, rel)).startsWith(".."),
+    );
+    for (const gap of buildGaps(project.adapter, run.command, project.ctx)) {
+      const affected = gap.changed && changed.some((rel) => rel.search(gap.changed as RegExp) !== -1);
+      if (affected) findings.push({ severity: "warn", message: gap.message, project: run.project });
+    }
   }
   const failed = runs.filter((r) => r.exitCode !== 0).length;
   const summary = failed
@@ -192,6 +194,7 @@ export function compareTests(v: VerifyContext): TestComparison[] {
     const projectRoot = v.projects.find(({ ctx }) => ctx.name === run.project)?.ctx.root;
     const removedCtx = {
       root: v.root,
+      projectRoot,
       sha: v.baseline.git.sha,
       changedFiles: projectRoot
         ? (v.changedFiles ?? []).filter((rel) => !path.relative(projectRoot, path.join(v.root, rel)).startsWith(".."))
@@ -234,14 +237,34 @@ export function compareTests(v: VerifyContext): TestComparison[] {
   return out;
 }
 
+const baselineTestRun = (v: VerifyContext, run: CheckRun) =>
+  v.baseline.checks?.find((c) => c.project === run.project && c.check === "test");
+
+/** The setup problems a run names that the baseline's run didn't, whatever their order. */
+function newSetupProblems(run: CheckRun, before: CheckRun | undefined): string[] {
+  // Problems are joined by "; ", which the missing-SDK one also holds, before what is installed.
+  const problems = (r: CheckRun | undefined) => r?.failure?.message.split(/; (?!installed: )/) ?? [];
+  const known = new Set(problems(before));
+  return problems(run).filter((problem) => !known.has(problem));
+}
+
+/** Exit codes a shell gives when it can't run a command: not executable, not found. */
+const NOT_RUN = new Set([126, 127]);
+
 /**
  * For a test run that exited non-zero: its failed tests split into the ones
  * that already failed at the baseline and new ones. Undefined when that can't
- * be told (no results now or at the baseline, from different sources, or none of them failed, so
- * the command broke some other way).
+ * be told (the run was cut short, the shell couldn't run the command though it
+ * could at the baseline, no results now or at the baseline, from different
+ * sources, or none of them failed, so the command broke some other way): the
+ * run then fails. A setup problem read from the log doesn't by itself: it is
+ * no proof that tests were skipped.
  */
 function splitBaselineFailures(v: VerifyContext, run: CheckRun): { known: string[]; new: string[] } | undefined {
-  const before = v.baseline.checks?.find((c) => c.project === run.project && c.check === "test")?.results;
+  const baseline = baselineTestRun(v, run);
+  const before = baseline?.results;
+  // The tests such a run never reached would pass unseen.
+  if (run.interrupted || (NOT_RUN.has(run.exitCode) && baseline?.exitCode !== run.exitCode)) return undefined;
   if (!before || !run.results?.failed) return undefined;
   // Counts without all their names (a log may not name every failing test) can't be split.
   if (run.results.failedNames.length < run.results.failed || before.failedNames.length < before.failed)
@@ -315,6 +338,14 @@ export function testsCheck(v: VerifyContext, comparisons: TestComparison[]): Che
       known += failures?.known.length ?? 0;
       findings.push(...failedTestFindings(run, failures, v.baseline.acceptedFailures));
       if (run.failure) findings.push(setupFinding(run));
+      const problems = failures && newSetupProblems(run, baselineTestRun(v, run));
+      if (problems?.length) {
+        findings.push({
+          severity: "warn",
+          message: `new setup problem since the baseline, so some tests may not have run: ${problems.join("; ")}`,
+          project: run.project,
+        });
+      }
     }
     const entry = v.projects.find(({ ctx }) => ctx.name === run.project);
     const ctx = entry?.ctx;
@@ -355,7 +386,7 @@ export function testsCheck(v: VerifyContext, comparisons: TestComparison[]): Che
     }
     if (hasTestNames(run.results) && ctx) {
       for (const file of changedTestFiles(v, ctx.root)) {
-        if (testFileRan(file, ctx.root, run.results.names)) continue;
+        if (!declaresTests(file) || testFileRan(file, ctx.root, run.results.names)) continue;
         findings.push({
           severity: "warn",
           message:
@@ -395,6 +426,53 @@ function changedTestFiles(v: VerifyContext, root: string): string[] {
     .map((rel) => path.join(v.root, rel))
     .filter((file) => !path.relative(root, file).startsWith(".."))
     .filter((file) => isTestPath(path.relative(root, file)) && fs.existsSync(file));
+}
+
+const SPEC_FILE = /\.(?:spec|test)\.[^./\\]+$/;
+
+/**
+ * Data, configuration, markup, documents, snapshots, images and dotfiles:
+ * nothing a test command runs. Anything else may be a test, in whatever language.
+ */
+const NOT_CODE =
+  /(?:^|[/\\])\.[^/\\]*$|\.(?:json[c5]?|ya?ml|toml|ini|cfg|conf|config|properties|env|xml|xsd|xslt?|html?|s?css|sass|less|mdx?|markdown|txt|rst|adoc|csv|tsv|dat|snap|golden|approved|har|log|lock|resx|settings|csproj|fsproj|vbproj|sln|slnx|props|targets|graphql|jinja2?|j2|tmpl|png|jpe?g|gif|svg|webp|ico|bmp|pdf|zip|gz|jar|bin|wasm|parquet|xlsx|docx|pem|crt|key|cer|pfx)$/i;
+
+/** Go and Python tests are recognizably declared; a file there without one (`conftest.py`) only helps others. */
+const TEST_DECLARATION: Record<string, (text: string) => boolean> = {
+  ".go": (text) => /^func\s+(?:\([^()]*\)\s*)?(?:Test|Fuzz|Example)\w*\s*\(/m.test(text),
+  // A test class may only inherit its tests.
+  ".py": (text) => /^[^\S\n]*(?:async\s+)?def\s+test\w*\s*[([]/m.test(text) || declaresTestClass(text),
+};
+
+/**
+ * `class X(…):` where `X` or a base is named like a test. The bases end at the
+ * first `)`, which many unfinished classes can share, so it is read once.
+ */
+function declaresTestClass(text: string): boolean {
+  const colon = /\s*:/y;
+  let close = -1;
+  /** Where the last "Test" in the bases before `close` starts; -1 when none, undefined when no `:` follows. */
+  let lastTest: number | undefined;
+  for (const m of text.matchAll(/^class\s+(\w+)\s*\(/gm)) {
+    const open = m.index + m[0].length;
+    if (close < open) {
+      close = text.indexOf(")", open);
+      if (close === -1) return false;
+      colon.lastIndex = close + 1;
+      const test = text.slice(open, close).lastIndexOf("Test");
+      lastTest = colon.test(text) ? (test === -1 ? -1 : open + test) : undefined;
+    }
+    if (lastTest === undefined) continue;
+    if ((m[1].includes("Test") && close > open) || lastTest >= open) return true;
+  }
+  return false;
+}
+
+/** Whether "none of its tests ran" can be said about a changed file in a test folder. */
+function declaresTests(file: string): boolean {
+  if (!SPEC_FILE.test(file) && NOT_CODE.test(file)) return false;
+  const declaration = TEST_DECLARATION[path.extname(file)];
+  return !declaration || declaration(fs.readFileSync(file, "utf8"));
 }
 
 /**

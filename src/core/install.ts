@@ -9,20 +9,11 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import {
-  DEFAULT_BACKEND_ATTRIBUTES,
-  DEFAULT_BACKEND_METHODS,
-  DEFAULT_FRONTEND_METHODS,
-  findConfigRoot,
-  findDefaultConfigFile,
-  repositoryRoot,
-  TOOL_IDS,
-  type ToolId,
-} from "./config.js";
+import { findConfigRoot, findDefaultConfigFile, repositoryRoot, TOOL_IDS, type ToolId } from "./config.js";
 import { type DetectedProject, detectProjects } from "./detect.js";
 import { packageRoot, packageVersion } from "./package.js";
+import { getAdapter } from "./registry.js";
 import { SKILLS, TOOL_SKILL_DIRS } from "./skill-dirs.js";
-import { runnerTestCommands, testResultsHint } from "./test-runner.js";
 import { saveTools } from "./tools.js";
 import { compareVersions, relativePath } from "./util.js";
 
@@ -114,39 +105,11 @@ const EXAMPLE_PROJECTS: DetectedProject[] = [
   { name: "backend", adapter: "dotnet", path: "backend", marker: "backend/Backend.sln" },
 ];
 
-/** The config lines for one project, with commented-out commands that fit it. */
+/** The config lines for one project, with what its adapter adds (commented-out commands that fit it). */
 function projectLines(p: DetectedProject, cwd: string): string[] {
   const dir = p.path === "." ? "." : `./${p.path}`;
-  const inDir = (rel: string) => (p.path === "." ? `./${rel}` : `${dir}/${rel}`);
   const lines = [`  - name: ${p.name}`, `    adapter: ${p.adapter}`, `    path: ${dir}`];
-  if (p.adapter === "angular") {
-    const results = path.join(cwd, ".flagrm", "test-results", p.name);
-    const runner = p.testRunner ?? { kind: "unknown" as const };
-    const tests = runnerTestCommands(runner, path.join(cwd, p.path), results);
-    lines.push(
-      "    # build: npx ng build",
-      `    # test: ${tests?.test ?? "npx ng test --watch=false"}`,
-      tests
-        ? `    # testResults: ./${relativePath(cwd, tests.testResults)}   # the default test command writes these`
-        : `    # testResults: ${inDir("test-results/junit.xml")}   # JUnit XML, TRX or Jest JSON, so verify can compare tests`,
-      ...(tests
-        ? []
-        : [
-            `    # to get test results: ${testResultsHint(runner, relativePath(path.join(cwd, p.path), results) || ".", `./${relativePath(cwd, results)}`, true, cwd)}`,
-          ]),
-      `    # methods: [${DEFAULT_FRONTEND_METHODS.join(", ")}]   # flag evaluation methods (defaults shown)`,
-    );
-  } else {
-    const solution = /\.slnx?$/.test(p.marker) ? ` ${path.posix.basename(p.marker)}` : "";
-    lines.push(
-      `    # build: dotnet build${solution} --no-incremental`,
-      `    # test: dotnet test${solution} --logger trx`,
-      `    # testResults: ${inDir("**/TestResults/*.trx")}`,
-      `    # methods: [${DEFAULT_BACKEND_METHODS.join(", ")}]`,
-      `    # attributes: [${DEFAULT_BACKEND_ATTRIBUTES.join(", ")}]`,
-    );
-  }
-  return lines;
+  return [...lines, ...(getAdapter(p.adapter).configLines?.(p, cwd) ?? [])];
 }
 
 export function configTemplate(projects: DetectedProject[], tools?: readonly ToolId[], cwd = process.cwd()): string {

@@ -24,6 +24,9 @@ export const IGNORE_GLOBS = [
   "**/.git/**",
 ];
 
+/** For languages whose `bin` and `obj` folders hold source: the adapters that set it as `ignoreGlobs`. */
+export const SOURCE_IGNORE_GLOBS = IGNORE_GLOBS.filter((glob) => glob !== "**/bin/**" && glob !== "**/obj/**");
+
 export interface GlobOverrides {
   /** Additional glob patterns to include, on top of the built-in language globs. */
   include?: string[];
@@ -63,12 +66,16 @@ function isDirectory(dir: string): boolean {
 }
 
 /** Absolute paths with the platform's separators (tinyglobby returns `/` on Windows too), so they match `path.join`. */
-export function listProjectFiles(root: string, globs: string[], overrides?: GlobOverrides): string[] {
+export function listProjectFiles(
+  root: string,
+  globs: string[],
+  overrides?: GlobOverrides,
+  ignore = IGNORE_GLOBS,
+): string[] {
   const patterns = [...globs, ...(overrides?.include ?? [])];
-  const ignore = [...IGNORE_GLOBS, ...(overrides?.exclude ?? [])];
-  return globSync(patterns, { expandDirectories: false, cwd: root, ignore, absolute: true, dot: false }).map((file) =>
-    path.normalize(file),
-  );
+  const ignored = [...ignore, ...(overrides?.exclude ?? [])];
+  const options = { expandDirectories: false, cwd: root, ignore: ignored, absolute: true, dot: false };
+  return globSync(patterns, options).map((file) => path.normalize(file));
 }
 
 export interface ClassifyContext {

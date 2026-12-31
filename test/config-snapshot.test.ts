@@ -117,6 +117,47 @@ describe("configChanges", () => {
   });
 });
 
+describe("results files under .flagrm/", () => {
+  // The default Jest and Vitest commands name the file they write.
+  const text = CONFIG.replace("--logger trx", '--outputFile.junit="../.flagrm/test-results/api/junit.xml"');
+  const write = (rel: string, content: string) => {
+    fs.mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true });
+    fs.writeFileSync(path.join(tmp, rel), content);
+  };
+  const messages = (before: ReturnType<typeof snapshot>, now: ReturnType<typeof snapshot>) =>
+    configChanges(before, now).map((c) => c.message);
+
+  it("aren't configuration, however often a run rewrites them", () => {
+    const before = snapshot(text);
+    write(".flagrm/test-results/api/junit.xml", "<first/>");
+    const first = snapshot(text);
+    write(".flagrm/test-results/api/junit.xml", "<second/>");
+    expect(configChanges(before, first)).toEqual([]);
+    expect(configChanges(first, snapshot(text))).toEqual([]);
+  });
+
+  it.each(["./.flagrm/out/junit.xml", "./.flagrm/out/*.xml"])("include what testResults names: %s", (results) => {
+    const named = CONFIG.replace("--logger trx", "--out ../.flagrm/out/junit.xml").replace(
+      "./api/TestResults/*.trx",
+      results,
+    );
+    write(".flagrm/out/junit.xml", "<first/>");
+    const before = snapshot(named);
+    write(".flagrm/out/junit.xml", "<second/>");
+    expect(configChanges(before, snapshot(named))).toEqual([]);
+  });
+
+  it("don't include a script a command runs from there", () => {
+    const script = CONFIG.replace("dotnet build flagrm.slnf --no-incremental", "sh ../.flagrm/build.sh");
+    write(".flagrm/build.sh", "dotnet build");
+    const before = snapshot(script);
+    write(".flagrm/build.sh", "true");
+    expect(messages(before, snapshot(script))).toEqual([
+      ".flagrm/build.sh, named by the build command, changed since the baseline",
+    ]);
+  });
+});
+
 describe("configChanges and tools:", () => {
   it("ignores a change to tools:, which only says which agents init sets up", () => {
     const before = snapshot();

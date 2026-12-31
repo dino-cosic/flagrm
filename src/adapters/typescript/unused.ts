@@ -76,7 +76,7 @@ export function diagnoseUnusedTs(files: Array<{ file: string; text: string; base
   return newDiagnostics(current, before);
 }
 
-export function angularUnusedDiagnostics(input: UnusedDiagnosticsInput): UnusedDiagnosticsResult {
+export function typescriptUnusedDiagnostics(input: UnusedDiagnosticsInput): UnusedDiagnosticsResult {
   const files = input.changedFiles
     .filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts"))
     .map((file) => ({

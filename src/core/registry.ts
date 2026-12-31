@@ -27,7 +27,7 @@ export function createProjectContext(
     root: project.path,
     project,
     config,
-    files: listProjectFiles(project.path, project.globs ?? adapter.defaultGlobs, config),
+    files: listProjectFiles(project.path, project.globs ?? adapter.defaultGlobs, config, adapter.ignoreGlobs),
     text,
   };
 }

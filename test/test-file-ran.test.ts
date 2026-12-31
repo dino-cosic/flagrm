@@ -2,7 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { testFileRan } from "../src/core/verify/commands.js";
+import { createProjectContext, getAdapter } from "../src/core/registry.js";
+import { testFileRan, testsCheck } from "../src/core/verify/commands.js";
+import type { VerifyContext } from "../src/core/verify/context.js";
 
 let tmp: string;
 beforeEach(() => {
@@ -42,5 +44,98 @@ describe("testFileRan", () => {
     const f = file("src/test/java/shop/CheckoutTest.java", "package shop.web;\n\nclass CheckoutTest {}\n");
     expect(testFileRan(f, tmp, ["shop.api.CheckoutTest › placesOrder"])).toBe(false);
     expect(testFileRan(f, tmp, ["shop.web.CheckoutTest › placesOrder"])).toBe(true);
+  });
+});
+
+/** The files a passing test run that ran none of them is warned about. */
+function notRun(...changed: string[]): string[] {
+  const project = { name: "api", adapter: "generic" as const, path: tmp, methods: [], attributes: [] };
+  const config = { root: tmp, projects: [project], exclude: [], include: [] };
+  const names = ["tests.test_other › test_other"];
+  const v: VerifyContext = {
+    root: tmp,
+    flag: "new-checkout",
+    projects: [{ adapter: getAdapter("generic"), ctx: createProjectContext(project, config) }],
+    baseline: {} as VerifyContext["baseline"],
+    changedFiles: changed,
+    runs: [
+      {
+        project: "api",
+        check: "test",
+        command: "test",
+        exitCode: 0,
+        durationMs: 1,
+        results: { total: 1, passed: 1, failed: 0, skipped: 0, names, failedNames: [], files: [] },
+      },
+    ],
+    configChanges: [],
+    originalConfigChanges: [],
+  };
+  return testsCheck(v, [])
+    .findings.filter((f) => f.message.startsWith("changed, but none of its tests ran"))
+    .map((f) =>
+      path
+        .relative(tmp, f.file as string)
+        .split(path.sep)
+        .join("/"),
+    );
+}
+
+describe("the warning that none of a file's tests ran", () => {
+  const warned = (rel: string, text: string) => {
+    file(rel, text);
+    return notRun(rel).length > 0;
+  };
+
+  it("isn't given for test configuration or helpers without tests", () => {
+    expect(warned("tests/conftest.py", "import pytest\n\n@pytest.fixture\ndef client():\n    pass\n")).toBe(false);
+    expect(warned("src/test/resources/application-test.yml", "features:\n  new-checkout: true\n")).toBe(false);
+    expect(warned("test/data/flags.json", "{}")).toBe(false);
+    expect(warned("cart/testhelpers_test.go", "package cart\n\nfunc setup(t *testing.T) {}\n")).toBe(false);
+  });
+
+  it("is given for a Python or Go file that declares tests", () => {
+    expect(warned("tests/test_cart.py", "def test_total():\n    pass\n")).toBe(true);
+    expect(warned("tests/test_async.py", "class TestCart:\n    async def testTotal(self):\n        pass\n")).toBe(true);
+    expect(warned("cart/price_test.go", "package cart\n\nfunc TestPrice(t *testing.T) {}\n")).toBe(true);
+    expect(warned("cart/fuzz_test.go", "package cart\n\nfunc FuzzPrice(f *testing.F) {}\n")).toBe(true);
+    expect(warned("cart/suite_test.go", "package cart\n\nfunc (s *Suite) TestPrice() {}\n")).toBe(true);
+  });
+
+  // Only what is known not to be code is left out, so an unknown language keeps the warning.
+  it("is given for a test in a language it doesn't know", () => {
+    expect(warned("test/CartSpec.groovy", 'class CartSpec extends Specification {\n  def "prices"() {}\n}\n')).toBe(
+      true,
+    );
+    expect(warned("tests/Cart.Tests.ps1", 'Describe "Cart" { It "prices" {} }\n')).toBe(true);
+    expect(warned("test/run_tests", "#!/bin/sh\n")).toBe(true);
+  });
+
+  it("isn't given for data, documents, snapshots or images", () => {
+    for (const rel of [
+      "test/__snapshots__/cart.test.ts.snap",
+      "src/test/resources/application-test.properties",
+      "test/appsettings.json",
+      "test/README.md",
+      "test/logo.png",
+      "test/.env.test",
+      "test/.gitkeep",
+      "test/Cart.Test/Cart.Test.csproj",
+    ]) {
+      expect(warned(rel, "x\n"), rel).toBe(false);
+    }
+  });
+
+  it("is given for a Python class that only inherits its tests, and for feature files", () => {
+    expect(warned("tests/test_cart.py", "class TestCart(BaseCart):\n    pass\n")).toBe(true);
+    expect(warned("tests/test_orders.py", "class OrderChecks(unittest.TestCase, Orders):\n    pass\n")).toBe(true);
+    expect(warned("tests/features/cart.feature", "Feature: Cart\n  Scenario: price\n")).toBe(true);
+    expect(warned("tests/factories.py", "class CartFactory(Factory):\n    pass\n")).toBe(false);
+  });
+
+  it("stays as it was for C# and spec files without tests", () => {
+    expect(warned("test/Helpers.cs", "class Helpers {}\n")).toBe(true);
+    expect(warned("src/cart.spec.ts", "export const cart = 1;\n")).toBe(true);
+    expect(warned("test/helpers.ts", "export const cart = 1;\n")).toBe(true);
   });
 });

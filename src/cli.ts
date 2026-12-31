@@ -9,7 +9,6 @@ import { baselineSummary, takeBaseline } from "./core/baseline.js";
 import { type CliPathOptions, parseTools, readConfig, TOOL_IDS, type ToolConfig, type ToolId } from "./core/config.js";
 import { UsageError } from "./core/errors.js";
 import { hookRoot, logStopDecision, parseHookInput, stopDecision } from "./core/hook.js";
-import { initProject, installRoot, updateProject } from "./core/install.js";
 import { buildInventory } from "./core/inventory.js";
 import { staleMarkdown, verifyMarkdown } from "./core/markdown.js";
 import { packageVersion } from "./core/package.js";
@@ -78,10 +77,11 @@ function usage(message: string): never {
 /**
  * The adapter registry, loaded on first use: the Angular adapter pulls in the
  * TypeScript compiler (over 100 ms to load), which commands that never touch an
- * adapter, the Stop hook above all, should not pay for. `doctor` reaches the
- * registry too, so it is loaded the same way.
+ * adapter, the Stop hook above all, should not pay for. `doctor` and `init`/`update`
+ * (`install.js`) reach the registry too, so they are loaded the same way.
  */
 const registry = () => import("./core/registry.js");
+const install = () => import("./core/install.js");
 const doctor = async (...args: Parameters<typeof import("./core/doctor.js").runDoctor>) =>
   (await import("./core/doctor.js")).runDoctor(...args);
 
@@ -294,6 +294,7 @@ program
   )
   .option("--tool <tools>", `comma-separated tools to set up, without asking: ${TOOL_IDS.join(", ")}`)
   .action(async (opts: { tool?: string }) => {
+    const { initProject, installRoot } = await install();
     const root = installRoot(process.cwd());
     printInstallRoot(root);
     const tools = await chooseTools(root, opts.tool);
@@ -334,7 +335,8 @@ program
     "refresh the installed skills, prompt files, AGENTS.md block and Stop hook from this flagrm version " +
       "(only where flagrm init installed them, and only for the config's tools: when it lists them)",
   )
-  .action(() => {
+  .action(async () => {
+    const { installRoot, updateProject } = await install();
     const root = installRoot(process.cwd());
     printInstallRoot(root);
     printSteps(updateProject(root, savedTools(root)));

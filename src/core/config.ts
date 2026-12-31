@@ -1,6 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
+import {
+  ADAPTER_DEFAULTS,
+  DEFAULT_BACKEND_ATTRIBUTES,
+  DEFAULT_BACKEND_METHODS,
+  DEFAULT_FRONTEND_METHODS,
+} from "./adapter-defaults.js";
 import { UsageError } from "./errors.js";
 import { isObject, splitList } from "./util.js";
 
@@ -78,18 +84,7 @@ export interface ToolConfig {
   launchdarkly?: LaunchDarklyConfig;
 }
 
-export const DEFAULT_FRONTEND_METHODS = ["isEnabled", "isFeatureEnabled", "hasFeature", "getFlag", "isOn"];
-
-export const DEFAULT_BACKEND_METHODS = [
-  "IsEnabledAsync",
-  "IsEnabled",
-  "IsFeatureEnabled",
-  "BoolVariation",
-  "GetFeatureFlag",
-  "GetValue<bool>",
-];
-
-export const DEFAULT_BACKEND_ATTRIBUTES = ["FeatureGate", "Feature"];
+export { DEFAULT_BACKEND_ATTRIBUTES, DEFAULT_BACKEND_METHODS, DEFAULT_FRONTEND_METHODS };
 
 export interface CliPathOptions {
   config?: string;
@@ -386,23 +381,6 @@ function parseLaunchDarkly(raw: unknown, warnings: string[]): LaunchDarklyConfig
   };
 }
 
-/** Per-adapter defaults for whichever of `methods`/`attributes` the project doesn't set. */
-function adapterDefaults(
-  adapter: AdapterId,
-  set: Pick<ProjectOptions, "methods" | "attributes">,
-): { methods: string[]; attributes: string[] } {
-  const defaults =
-    adapter === "angular"
-      ? { methods: DEFAULT_FRONTEND_METHODS, attributes: [] }
-      : adapter === "dotnet"
-        ? { methods: DEFAULT_BACKEND_METHODS, attributes: DEFAULT_BACKEND_ATTRIBUTES }
-        : {
-            methods: [...new Set([...DEFAULT_FRONTEND_METHODS, ...DEFAULT_BACKEND_METHODS])],
-            attributes: DEFAULT_BACKEND_ATTRIBUTES,
-          };
-  return { methods: set.methods ?? defaults.methods, attributes: set.attributes ?? defaults.attributes };
-}
-
 function parseProject(raw: unknown, index: number, fileDir: string, warnings: string[]): ProjectConfig {
   const where = `projects[${index}]`;
   if (!isObject(raw)) throw new UsageError(`${where} must be an object with name, adapter and path.`);
@@ -425,7 +403,8 @@ function parseProject(raw: unknown, index: number, fileDir: string, warnings: st
     adapter: adapter as AdapterId,
     path: resolveProjectDir(fileDir, dir, `Project "${name}"`),
     ...options,
-    ...adapterDefaults(adapter as AdapterId, options),
+    methods: options.methods ?? ADAPTER_DEFAULTS[adapter as AdapterId].methods,
+    attributes: options.attributes ?? ADAPTER_DEFAULTS[adapter as AdapterId].attributes,
   };
 }
 
