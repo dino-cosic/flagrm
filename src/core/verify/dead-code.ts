@@ -42,6 +42,8 @@ function compilerFindings(v: VerifyContext): { findings: CheckFinding[]; summary
   let count = 0;
   let supported = false;
   const unread: string[] = [];
+  /** Projects per reason their adapter can't look for unused code. */
+  const unchecked = new Map<string, string[]>();
   for (const { adapter, ctx } of v.projects) {
     if (!adapter.unusedDiagnostics) continue;
     supported = true;
@@ -76,6 +78,15 @@ function compilerFindings(v: VerifyContext): { findings: CheckFinding[]; summary
       });
       continue;
     }
+    if ("skipped" in result) {
+      unchecked.set(result.skipped, [...(unchecked.get(result.skipped) ?? []), ctx.name]);
+      findings.push({
+        severity: "info",
+        message: `compiler diagnostics skipped: ${result.skipped}`,
+        project: ctx.name,
+      });
+      continue;
+    }
     for (const d of result.diagnostics) {
       count++;
       findings.push({
@@ -91,12 +102,10 @@ function compilerFindings(v: VerifyContext): { findings: CheckFinding[]; summary
     return { findings, summary: "compiler diagnostics skipped: no adapter reports unused code here", analyzed: false };
   }
   const found = count ? plural(count, "new unused-code diagnostic") : "no new unused-code diagnostics";
-  if (unread.length) {
-    return {
-      findings,
-      summary: `${count ? `${found}; ` : ""}compiler diagnostics skipped for ${unread.join(", ")}: no build output`,
-      analyzed: false,
-    };
-  }
-  return { findings, summary: found, analyzed: true };
+  if (unread.length) unchecked.set("no build output", [...(unchecked.get("no build output") ?? []), ...unread]);
+  if (unchecked.size === 0) return { findings, summary: found, analyzed: true };
+  const skipped = [...unchecked].map(
+    ([reason, names]) => `compiler diagnostics skipped for ${names.join(", ")}: ${reason}`,
+  );
+  return { findings, summary: [...(count ? [found] : []), ...skipped].join("; "), analyzed: false };
 }

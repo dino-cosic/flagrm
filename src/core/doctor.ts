@@ -7,9 +7,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { realProbes, type SetupProbes } from "../adapters/dotnet/setup.js";
-import type { ProjectContext, Workspace } from "./adapter.js";
+import type { Adapter, ProjectContext, Workspace } from "./adapter.js";
 import { changeFilter, changeFilterAt } from "./change-filter.js";
-import { incrementalBuildGap, templateCheckGap } from "./command-gaps.js";
+import { buildGaps } from "./command-gaps.js";
 import { findConfigFile, readConfig, TOOL_IDS, type ToolId } from "./config.js";
 import { projectCommands } from "./config-snapshot.js";
 import { gitState, isAncestor } from "./git.js";
@@ -52,15 +52,15 @@ export interface DoctorOptions {
   env?: NodeJS.ProcessEnv;
 }
 
-/** How to get test results for a project without `testResults`: .NET writes TRX, JavaScript runners by detection. */
-function missingResultsFix(adapterId: string, ctx: ProjectContext, root: string): string {
+/** How to get test results for a project without `testResults`, from its adapter or else by the runner detected. */
+function missingResultsFix(adapter: Adapter, ctx: ProjectContext, root: string): string {
   const dir = path.join(root, ".flagrm", "test-results", ctx.name);
   const fromProject = relativePath(ctx.root, dir) || ".";
   const fromConfig = `./${relativePath(root, dir)}`;
-  if (adapterId === "dotnet") {
-    return `add \`--logger trx --results-directory "${fromProject}"\` to the test command and set testResults: ${fromConfig}/*.trx`;
-  }
-  return testResultsHint(detectTestRunner(ctx.root), fromProject, fromConfig, adapterId === "angular", root);
+  return (
+    adapter.resultsHint?.(ctx, { fromProject, fromConfig, root }) ??
+    testResultsHint(detectTestRunner(ctx.root), fromProject, fromConfig, false, root)
+  );
 }
 
 /** Check the setup in `cwd`: config and commands, git, .gitignore, skills, hook and abandoned baselines. */
@@ -170,6 +170,9 @@ async function configChecks(
             `${ctx.name}: no ${check} command — verify can't ${check === "build" ? "check the build" : "compare tests"}`,
           );
         }
+        if (check === "build") {
+          for (const gap of buildGaps(adapter, undefined, ctx)) add("warn", `${ctx.name}: ${gap.message}`);
+        }
         continue;
       }
       const missing = simpleCommandProgram(command);
@@ -178,15 +181,13 @@ async function configChecks(
         continue;
       }
       if (check === "build") {
-        for (const gap of [templateCheckGap(adapter, command), incrementalBuildGap(adapter, command)]) {
-          if (gap) add("warn", `${ctx.name}: ${gap}`);
-        }
+        for (const gap of buildGaps(adapter, command, ctx)) add("warn", `${ctx.name}: ${gap.message}`);
       }
-      if (check === "test" && !commands.testResults) {
+      if (check === "test" && !commands.testResults && !adapter.logNamesTests?.(command)) {
         add(
           "warn",
           `${ctx.name}: test command has no testResults — verify reads failing tests and counts from the log only and deleted tests from the diff, so it can't compare tests by name`,
-          [`fix: ${missingResultsFix(adapter.id, ctx, root)}`],
+          [`fix: ${missingResultsFix(adapter, ctx, root)}`],
         );
       }
       if (check === "test" && ctx.project.timeout === undefined) {

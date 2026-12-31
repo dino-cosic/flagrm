@@ -12,7 +12,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { templateCheckGap } from "../command-gaps.js";
+import { buildGaps } from "../command-gaps.js";
 import { projectCommands } from "../config-snapshot.js";
 import { errorExcerpt, logLines, looksLikeError } from "../logs.js";
 import { escapeRegExp, isTestPath } from "../scan.js";
@@ -64,12 +64,14 @@ export function buildCheck(v: VerifyContext): CheckResult {
   findings.push(...configFindings(v, "build"));
   for (const run of runs) {
     const project = v.projects.find(({ ctx }) => ctx.name === run.project);
-    const gap = project && templateCheckGap(project.adapter, run.command);
-    if (!gap) continue;
-    const templates = (v.changedFiles ?? [])
-      .filter((rel) => rel.endsWith(".html"))
-      .filter((rel) => !path.relative(project.ctx.root, path.join(v.root, rel)).startsWith(".."));
-    if (templates.length) findings.push({ severity: "warn", message: gap, project: run.project });
+    if (!project) continue;
+    const changed = (v.changedFiles ?? []).filter(
+      (rel) => !path.relative(project.ctx.root, path.join(v.root, rel)).startsWith(".."),
+    );
+    for (const gap of buildGaps(project.adapter, run.command, project.ctx)) {
+      const affected = gap.changed && changed.some((rel) => rel.search(gap.changed as RegExp) !== -1);
+      if (affected) findings.push({ severity: "warn", message: gap.message, project: run.project });
+    }
   }
   const failed = runs.filter((r) => r.exitCode !== 0).length;
   const summary = failed

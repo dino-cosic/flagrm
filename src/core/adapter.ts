@@ -1,4 +1,5 @@
 import type { AdapterId, ProjectConfig, ToolConfig } from "./config.js";
+import type { DetectedProject } from "./detect.js";
 import type { ReadText } from "./file-text.js";
 import type { FlagCandidate, FlagFlowName, ParameterizedTest } from "./types.js";
 
@@ -19,6 +20,23 @@ export interface ProjectContext {
   text: ReadText;
 }
 
+/** What an adapter's `detect` can look at. */
+export interface DetectInput {
+  cwd: string;
+  /** Files at most 3 directories deep, relative to cwd, `/`-separated. */
+  find(pattern: string): string[];
+  /** Projects found by adapters asked earlier. */
+  claimed: ReadonlyArray<{ adapter: AdapterId; path: string }>;
+}
+
+export type FoundProject = Omit<DetectedProject, "name" | "adapter">;
+
+export interface BuildGap {
+  message: string;
+  /** verify's build check warns too, when a changed file of the project matches. Absent: doctor only. */
+  changed?: RegExp;
+}
+
 /**
  * A language/framework adapter: how to discover a stack's flags, which
  * build/test commands to run, and how to read its compiler's "unused"
@@ -30,6 +48,18 @@ export interface Adapter {
   defaultGlobs: string[];
   /** Ignored folders, under `globs` and `include` alike; absent: `IGNORE_GLOBS`. */
   ignoreGlobs?: string[];
+  /** The projects `flagrm init` finds for this adapter. */
+  detect?(input: DetectInput): FoundProject[];
+  /** The lines `init` writes below a project's `path`, such as its commented-out commands. */
+  configLines?(project: DetectedProject, cwd: string): string[];
+  /** What the build command can't catch. `command` is undefined when the project has no build command. */
+  buildGaps?(command: string | undefined, ctx: ProjectContext): BuildGap[];
+  /** How to get test results, for `doctor`; `dirs.fromProject` and `dirs.fromConfig` name the results directory. */
+  resultsHint?(ctx: ProjectContext, dirs: { fromProject: string; fromConfig: string; root: string }): string;
+  /** The command's log names every test, so `testResults` isn't needed. */
+  logNamesTests?(command: string): boolean;
+  /** Other spellings under which configuration sets the flag, matched ignoring case (`FEATURES_NEWCHECKOUT`). */
+  configKeys?(flag: string): string[];
   /** Candidate flag names for `flagrm list`. */
   discover(ctx: ProjectContext): Promise<FlagCandidate[]>;
   /**
@@ -48,9 +78,13 @@ export interface Adapter {
   /**
    * Compiler "unused" diagnostics (unused locals, imports, private members)
    * in the changed files that the baseline did not already have. Undefined
-   * when the adapter has nothing to go on (e.g. no build log).
+   * when the adapter has nothing to go on (e.g. no build log), `skipped`
+   * with the reason when it can't look for unused code at all.
    */
-  unusedDiagnostics?(ctx: ProjectContext, input: UnusedDiagnosticsInput): UnusedDiagnosticsResult | undefined;
+  unusedDiagnostics?(
+    ctx: ProjectContext,
+    input: UnusedDiagnosticsInput,
+  ): UnusedDiagnosticsResult | { skipped: string } | undefined;
 }
 
 /** A flag and the qualified names code reads it by (`FeatureFlags.NewCheckout`). */
