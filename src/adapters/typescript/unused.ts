@@ -126,7 +126,7 @@ export function diagnoseUnusedTs(
 }
 
 /** `.ts`, `.js` and their `x`, `m` and `c` forms. */
-const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
+export const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/;
 
 /**
