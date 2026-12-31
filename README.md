@@ -115,8 +115,8 @@ flowchart LR
 1. **`flagrm init`** asks which AI coding tools to set up (Claude Code,
    GitHub Copilot, Codex), with the ones the repository already uses
    pre-selected. It writes `flagrm.config.yaml` for the Angular and .NET
-   projects it finds, adds `.flagrm/` to `.gitignore`, and installs each
-   tool's files:
+   projects and Go modules it finds, adds `.flagrm/` to `.gitignore`, and
+   installs each tool's files:
 
    | Tool | Files |
    |---|---|

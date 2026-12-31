@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { genericAdapter } from "../src/adapters/generic/index.js";
 import { goAdapter } from "../src/adapters/go/index.js";
+import type { CheckRun } from "../src/core/types.js";
 import { compareTests, testsCheck } from "../src/core/verify/commands.js";
 import { parseTestLog } from "../src/core/verify/log-results.js";
 
@@ -12,12 +13,17 @@ const results = (...lines: string[]) => parseTestLog(lines.join("\n"));
 const broken = () => results(event("start"), event("fail"));
 const test = (name: string, outcome: string) => [event("run", name), event(outcome, name)];
 
-function compare(now: ReturnType<typeof results>, adapter = goAdapter, before = broken(), interrupted?: string) {
+function compare(
+  now: ReturnType<typeof results>,
+  adapter = goAdapter,
+  before = broken(),
+  extra: Partial<CheckRun> = {},
+) {
   const run = { project: "shop", check: "test", command: "go test -json ./...", durationMs: 0 };
   const v = {
     root: "/nowhere",
     projects: [{ adapter, ctx: { name: "shop", root: "/nowhere", project: {} } }],
-    runs: [{ ...run, exitCode: now?.failed ? 1 : 0, results: now, interrupted }],
+    runs: [{ ...run, exitCode: now?.failed ? 1 : 0, results: now, ...extra }],
     baseline: { git: { sha: null }, names: [], checks: [{ ...run, exitCode: 1, results: before }] },
     originalConfigChanges: [],
     configChanges: [],
@@ -89,7 +95,19 @@ describe("a go test -json run that is cut off", () => {
     ["by the timeout, with only the known failure seen", "timed out after 1s", test("TestKnown", "fail")],
     ["without flagrm noticing", undefined, [...test("TestKnown", "fail"), event("run", "TestSlow")]],
   ])("fails %s, beside a known failure", (_how, interrupted, lines) => {
-    const c = compare(results(event("start"), ...lines), goAdapter, known(), interrupted);
+    const c = compare(results(event("start"), ...lines), goAdapter, known(), { interrupted });
     expect(c.check().status).toBe("fail");
+  });
+
+  const run = (extra: Partial<CheckRun>) =>
+    compare(results(event("start"), ...test("TestKnown", "fail"), event("fail")), goAdapter, known(), extra).check();
+
+  it("only warns beside a known failure when the log names a new setup problem", () => {
+    const check = run({ failure: { kind: "environment", message: "Docker isn't running" } });
+    expect(check.status).toBe("warn");
+  });
+
+  it.each([126, 127])("fails when the shell exits %d", (exitCode) => {
+    expect(run({ exitCode }).status).toBe("fail");
   });
 });
