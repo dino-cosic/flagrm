@@ -5,7 +5,7 @@
  */
 
 import path from "node:path";
-import { commentSyntax, computeLexicalMask, LEX_CODE, methodNamePattern } from "../../core/scan.js";
+import { commentSyntax, computeLexicalMask, methodNamePattern } from "../../core/scan.js";
 
 const CONFIG_EXTENSIONS = new Set([".json", ".yaml", ".yml", ".toml", ".properties", ".ini", ".env"]);
 
@@ -53,6 +53,9 @@ const NOT_A_NAME = new Set([
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 
+/** A declaration starts this close to its value: without a limit, one long line is read once per literal. */
+const MAX_PREFIX = 300;
+
 /**
  * The name a string literal starting at `quote` is assigned to, on the same
  * line: `X = "flag"`, `X := "flag"`, `const X string = "flag"`,
@@ -65,8 +68,12 @@ export function declaredName(text: string, quote: number, file: string): { name:
   let eq = quote - 1;
   while (eq >= 0 && (text[eq] === " " || text[eq] === "\t")) eq--;
   if (text[eq] !== "=" || /[=!<>+\-*/%&|^~]/.test(text[eq - 1] ?? "")) return undefined;
-  const lineStart = text.lastIndexOf("\n", eq - 1) + 1;
-  let prefix = text.slice(lineStart, eq);
+  const from = Math.max(0, eq - MAX_PREFIX);
+  const before = text.slice(from, eq);
+  const newline = before.lastIndexOf("\n");
+  if (newline === -1 && from > 0) return undefined;
+  const lineStart = from + newline + 1;
+  let prefix = before.slice(newline + 1);
   if (prefix.endsWith(":")) prefix = prefix.slice(0, -1);
   const count = (c: string) => prefix.split(c).length - 1;
   if (count("(") > count(")") || count("[") > count("]")) return undefined;
@@ -79,15 +86,4 @@ export function declaredName(text: string, quote: number, file: string): { name:
   if (names.length === 0 || !names.every((t) => IDENTIFIER.test(t[0]))) return undefined;
   const pick = file.endsWith(".go") ? names[0] : names[names.length - 1];
   return { name: pick[0], start: lineStart + pick.index };
-}
-
-/** Index of the `)` matching the `(` at `open`, skipping strings and comments; -1 when unbalanced. */
-export function closingParen(text: string, mask: Uint8Array | null, open: number): number {
-  let depth = 0;
-  for (let i = open; i < text.length; i++) {
-    if (mask && mask[i] !== LEX_CODE) continue;
-    if (text[i] === "(") depth++;
-    else if (text[i] === ")" && --depth === 0) return i;
-  }
-  return -1;
 }

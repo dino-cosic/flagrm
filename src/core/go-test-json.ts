@@ -52,7 +52,8 @@ export function goLogText(log: string, failuresOnly = false): string | undefined
     }
   }
   const out: string[] = [];
-  const partial = new Map<string, string>();
+  /** Each test's line so far, in the parts it arrived in: joining them per event would be quadratic. */
+  const partial = new Map<string, string[]>();
   for (const { line, event } of lines) {
     if (!event) {
       if (!isBrokenEvent(line)) out.push(line);
@@ -60,10 +61,18 @@ export function goLogText(log: string, failuresOnly = false): string | undefined
     }
     const key = testKey(event);
     if (!event.Output || quiet.has(key)) continue;
-    const parts = `${partial.get(key) ?? ""}${event.Output}`.split("\n");
-    partial.set(key, parts.pop() as string);
-    out.push(...parts);
+    const lines = event.Output.split("\n");
+    const rest = lines.pop() as string;
+    let pending = partial.get(key);
+    if (!pending) partial.set(key, (pending = []));
+    if (lines.length) {
+      lines[0] = pending.join("") + lines[0];
+      pending.length = 0;
+      // Not `push(...lines)`: one output may hold more lines than a call takes arguments.
+      for (const l of lines) out.push(l);
+    }
+    if (rest) pending.push(rest);
   }
-  out.push(...[...partial.values()].filter(Boolean));
+  for (const pending of partial.values()) if (pending.length) out.push(pending.join(""));
   return out.join("\n");
 }

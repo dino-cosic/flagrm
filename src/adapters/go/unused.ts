@@ -13,7 +13,7 @@ import {
 } from "../../core/adapter.js";
 import { goLogText } from "../../core/go-test-json.js";
 
-const LOCATION = /^(?:vet: )?(.+?\.go):(\d+):\d+: (.*?)\s*$/;
+const LOCATION = /^(?:vet: )?(.+?\.go):(\d+):\d+: (.*)$/;
 
 const UNUSED: Array<[string, RegExp]> = [
   ["unused-variable", /^(?:\w+ declared (?:and|but) not used|declared and not used: \w+)$/],
@@ -28,7 +28,7 @@ function parse(log: string, root: string, files: Set<string>): UnusedDiagnostic[
   const seen = new Set<string>();
   const out: UnusedDiagnostic[] = [];
   for (const line of (goLogText(log) ?? log).split(/\r?\n/)) {
-    const [, rel, at, message] = LOCATION.exec(line) ?? [];
+    const [, rel, at, message] = LOCATION.exec(line.trimEnd()) ?? [];
     const code = rel && UNUSED.find(([, pattern]) => pattern.test(message))?.[0];
     if (!code) continue;
     const file = path.resolve(root, rel);

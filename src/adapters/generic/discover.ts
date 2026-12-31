@@ -1,9 +1,10 @@
 import type { ProjectContext } from "../../core/adapter.js";
 import { discoverInText } from "../../core/discover.js";
-import { LEX_CODE, LEX_STRING } from "../../core/scan.js";
+import { LEX_CODE, LEX_COMMENT, LEX_STRING } from "../../core/scan.js";
 import { SourceText } from "../../core/source-text.js";
+import { bracketPairs, lineLiterals, literalReader } from "../../core/text-utils.js";
 import type { FlagCandidate } from "../../core/types.js";
-import { closingParen, declaredName, evalCallPattern, isConfigFile, lexicalMask } from "./text.js";
+import { declaredName, evalCallPattern, isConfigFile, lexicalMask } from "./text.js";
 
 /** A string literal that could hold a flag name. */
 const FLAG_LIKE_LITERAL = /(['"`])([\w.:/-]{1,100})\1/g;
@@ -42,23 +43,37 @@ export function discoverGeneric(ctx: ProjectContext): FlagCandidate[] {
     }
 
     if (!pattern) continue;
+    const code = mask ? mask.map((c) => (c === LEX_CODE ? 1 : 0)) : new Uint8Array(text.length).fill(1);
+    const pairs = bracketPairs(text, code);
+    const literalAfter = literalFinder(text, mask);
+    let lineEnd = -1;
+    /** Up to where identifiers were collected: a nested call's arguments are already in the outer one's. */
+    let collected = 0;
     for (const m of text.matchAll(pattern)) {
-      if (mask && mask[m.index] !== LEX_CODE) continue;
+      if (!code[m.index]) continue;
       const open = m.index + m[0].length - 1;
-      const close = closingParen(text, mask, open);
-      const lineEnd = text.indexOf("\n", open);
-      const args = text.slice(open + 1, close !== -1 ? close : lineEnd !== -1 ? lineEnd : text.length);
-      const literal = /(['"`])((?:\\.|(?!\1).)*)\1/.exec(args);
-      if (literal) {
+      let end = pairs[open];
+      if (end === -1) {
+        if (lineEnd < open) {
+          const next = text.indexOf("\n", open);
+          lineEnd = next !== -1 ? next : text.length;
+        }
+        end = lineEnd;
+      }
+      const literal = literalAfter(open + 1);
+      if (literal && literal.end <= end) {
         out.push({
-          flag: literal[2],
+          flag: literal.content,
           project: ctx.name,
           source: "eval",
           file,
-          line: source.position(open + 1 + literal.index).line,
+          line: source.position(literal.index).line,
         });
       }
-      for (const id of args.replace(/(['"`])(?:\\.|(?!\1).)*\1/g, "").matchAll(/[A-Za-z_$][\w$]*/g)) passed.add(id[0]);
+      const from = Math.max(open + 1, collected);
+      if (from >= end) continue;
+      collected = end;
+      for (const id of withoutLiterals(text.slice(from, end)).matchAll(/[A-Za-z_$][\w$]*/g)) passed.add(id[0]);
     }
   }
 
@@ -76,4 +91,37 @@ export function discoverGeneric(ctx: ProjectContext): FlagCandidate[] {
     }
   }
   return out;
+}
+
+/** The first string literal at or after an offset, for ascending offsets, without reading any part twice. */
+function literalFinder(
+  text: string,
+  mask: Uint8Array | null,
+): (from: number) => { index: number; content: string; end: number } | undefined {
+  const read = literalReader(text, "line");
+  const quote = /["'`]/g;
+  let found: { index: number; content: string; end: number } | undefined;
+  let exhausted = false;
+  return (from) => {
+    if (exhausted || (found && found.index >= from)) return found;
+    found = undefined;
+    quote.lastIndex = from;
+    for (let m = quote.exec(text); m && !found; m = quote.exec(text)) {
+      // An apostrophe in a comment opens nothing.
+      const literal = mask?.[m.index] === LEX_COMMENT ? undefined : read(m.index);
+      if (literal) found = { index: m.index, ...literal };
+    }
+    exhausted = !found;
+    return found;
+  };
+}
+
+function withoutLiterals(text: string): string {
+  let out = "";
+  let at = 0;
+  for (const { index, content } of lineLiterals(text)) {
+    out += text.slice(at, index);
+    at = index + content.length + 2;
+  }
+  return out + text.slice(at);
 }
