@@ -87,9 +87,9 @@ describe("pythonUnusedDiagnostics", () => {
 
   it("asks Ruff for those two rules only, on stdin, without the project's settings or a cache", () => {
     const calls: Call[] = [];
-    run({ "-rf.py": { before: "a\n", now: "b\n" } }, undefined, calls);
+    run({ "-rf.py": { before: "a\n", now: "import b\n" } }, undefined, calls);
     const file = path.join(tmp, "-rf.py");
-    expect(calls.map((c) => c.stdin)).toEqual(["b\n", "a\n"]);
+    expect(calls.map((c) => c.stdin)).toEqual(["import b\n", "a\n"]);
     expect(calls[0].cwd).toBe(tmp);
     const system = process.platform === "win32" ? "python" : "python3";
     expect(calls[0].args).toEqual([
@@ -169,6 +169,13 @@ describe("pythonUnusedDiagnostics", () => {
     });
   });
 
+  it("starts once for a file without findings: there is nothing to subtract from", () => {
+    const calls: Call[] = [];
+    const result = run({ "a.py": { before: "match ?\n", now: "x = 1\n" } }, undefined, calls);
+    expect(result).toEqual({ diagnostics: [], compared: true });
+    expect(calls.map((c) => c.stdin)).toEqual(["x = 1\n"]);
+  });
+
   it("starts nothing when no Python file changed", () => {
     let starts = 0;
     const result = run({ "templates/cart.html": { before: "a", now: "b" } }, () => {
@@ -186,6 +193,27 @@ describe("spawnRuff", () => {
   it("hands over stdin without a shell and returns stdout", () => {
     const out = spawnRuff([...node("process.stdin.pipe(process.stdout)"), "$(x);"], "in", tmp);
     expect(out).toBe("in");
+  });
+
+  /** Exits `status` with `[]` on stdout and `stderr` on stderr, as a script so that it runs on Windows too. */
+  const complaining = (stderr: string, status = 0) => {
+    const script = write(
+      "stub.cjs",
+      `process.stdout.write("[]"); process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = ${status};`,
+    );
+    return spawnRuff([process.execPath, script], "", tmp);
+  };
+
+  it.each([
+    "error: Failed to parse a.py:1:1: Unexpected token\n",
+    "warning: something\r\nerror: it broke\r\n",
+    "a.py: Failed to parse\n",
+  ])("returns nothing when stderr says %j, though the exit code is 0", (stderr) => {
+    expect(complaining(stderr)).toBeUndefined();
+  });
+
+  it("keeps the output beside plain warnings", () => {
+    expect(complaining("warning: `--select` is deprecated\nwarning: no error: here\n")).toBe("[]");
   });
 
   it("returns nothing for a missing program, a failing one and one past the timeout", () => {

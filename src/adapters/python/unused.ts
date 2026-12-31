@@ -8,6 +8,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import {
   newDiagnostics,
   type ProjectContext,
@@ -22,6 +23,9 @@ import { pythonEnvironment } from "./commands.js";
 /** Runs `args` (the program first) with `stdin`; stdout, or undefined when Ruff could not run. */
 export type RuffRunner = (args: string[], stdin: string, cwd: string) => string | undefined;
 
+/** A line of stderr that reports an error; `warning:` lines don't count. */
+const FAILURE = /^error:|Failed to parse/m;
+
 /** No shell, so a file name is never read as anything but an argument. */
 export function spawnRuff(args: string[], stdin: string, cwd: string, timeout = 60_000): string | undefined {
   const [program, ...rest] = args;
@@ -35,7 +39,9 @@ export function spawnRuff(args: string[], stdin: string, cwd: string, timeout = 
     windowsHide: true,
   });
   // With `--exit-zero`, any other exit code means Ruff itself failed.
-  return !run.error && run.status === 0 ? run.stdout : undefined;
+  if (run.error || run.status !== 0) return undefined;
+  // A file Ruff couldn't read may only be said on stderr, beside an empty list.
+  return FAILURE.test(stripVTControlCharacters(run.stderr)) ? undefined : run.stdout;
 }
 
 const UNUSED = new Set(["F401", "F841"]);
@@ -105,7 +111,8 @@ export function pythonUnusedDiagnostics(
     };
     const now = check(toLf(fs.readFileSync(file, "utf8")));
     const baseline = input.baselineText(file);
-    const was = now === undefined || baseline === undefined ? [] : check(toLf(baseline));
+    // Without findings now there is nothing to subtract from, so no second start.
+    const was = Array.isArray(now) && now.length > 0 && baseline !== undefined ? check(toLf(baseline)) : [];
     if (now === undefined || was === undefined) return { skipped: "Ruff is not installed or could not run" };
     if (now === "unparsed" || was === "unparsed") unparsed.push(relativePath(ctx.root, file));
     else {
