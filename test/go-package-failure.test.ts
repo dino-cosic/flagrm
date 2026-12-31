@@ -17,7 +17,7 @@ function compare(now: ReturnType<typeof results>, adapter = goAdapter, before = 
   const v = {
     root: "/nowhere",
     projects: [{ adapter, ctx: { name: "shop", root: "/nowhere" } }],
-    runs: [{ ...run, exitCode: 0, results: now }],
+    runs: [{ ...run, exitCode: now?.failed ? 1 : 0, results: now }],
     baseline: { git: { sha: null }, names: [], checks: [{ ...run, exitCode: 1, results: before }] },
     originalConfigChanges: [],
   } as unknown as Parameters<typeof compareTests>[0];
@@ -54,10 +54,20 @@ describe("a package that failed as a whole at the baseline", () => {
     expect(c.removed).toContain(lost);
   });
 
-  it.each([
-    ["has no results now", undefined],
-    ["has a failing test now", results(event("start"), ...test("TestA", "fail"), event("fail"))],
-  ])("stays unexplained when it %s", (_name, now) => {
+  it("is explained when its tests run and one of them fails", () => {
+    const c = compare(results(event("start"), ...test("TestA", "fail"), event("fail")));
+    expect(c.unexplained).toEqual([]);
+    expect(c.newFailures).toEqual([`${PKG} › TestA`]);
+  });
+
+  it("still fails when it fails as a whole again, after its tests", () => {
+    // TestMain: every test passes, then the package fails.
+    const c = compare(results(event("start"), ...test("TestA", "pass"), event("fail")));
+    expect(c.removed).toEqual([]);
+    expect(c.knownFailures).toEqual([PKG]);
+  });
+
+  it.each([["has no results now", undefined]])("stays unexplained when it %s", (_name, now) => {
     const other = JSON.stringify({ Action: "pass", Package: "example.com/shop/cart", Test: "TestB" });
     const c = compare(now ?? results(other));
     expect(c.unexplained).toEqual([PKG]);

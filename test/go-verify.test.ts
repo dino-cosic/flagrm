@@ -55,6 +55,23 @@ describe("go-service fixture", () => {
     expect(findings(report, "leftovers").join()).toContain("flags.yaml");
   });
 
+  it.each([
+    ["static/app.js", 'const on = flags["new-checkout"];\n'],
+    ["app.ini", "new-checkout = true\n"],
+    ["app.properties", "new-checkout=true\n"],
+  ])("fails on a leftover in %s only once `include` names it", async (rel, text) => {
+    const include: string[] = [];
+    const run = removal("go-service", FLAG, (config) => config.include.push(...include));
+    await run.baseline({ checks: false });
+    run.applyAfter();
+    run.write(rel, text);
+    expect(status(await run.verify(["build", "tests"])).leftovers).toBe("pass");
+    include.push(rel);
+    const report = await run.verify(["build", "tests"]);
+    expect(status(report).leftovers).toBe("fail");
+    expect(findings(report, "leftovers").join()).toContain(rel);
+  });
+
   it("warns about a function the removal left without references", async () => {
     const run = await removed();
     const file = path.join(run.dir, "cart", "cart.go");

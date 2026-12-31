@@ -387,6 +387,12 @@ Known limits:
   there shows up as a test failure.
 - A package that already failed at the baseline hides a new reason for failing
   it; it stays a warning.
+- A failure of a whole package (a panic after its tests, `TestMain`) is not
+  told apart when the package already had a known failure.
+- Other languages inside the module (`static/app.js`, `.ini`, `.properties`)
+  are not scanned by default: add them with `include`
+  (`include: ["static/**/*.js", "**/*.{ini,properties}"]`) or give them their
+  own project.
 
 ### LaunchDarkly
 
