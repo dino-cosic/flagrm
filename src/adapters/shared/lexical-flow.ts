@@ -76,12 +76,18 @@ export function lexicalFlow(ctx: ProjectContext, flags: FlagRef[], language: Flo
   };
 
   const flagOf = flagMatcher(flags);
+  // A receiver only counts as written: a longer or qualified name may be something else, and a
+  // wrong name would be recorded in the baseline.
+  const aliasOf = (receiver: string) => {
+    const name = receiver.replace(/\s+/g, "");
+    return flags.find((f) => f.aliases.includes(name))?.flag;
+  };
   let evaluators: Evaluator[] = methods.length
     ? [
         {
           pattern: new RegExp(`(?<![\\w$])(?:${methods.map(methodNamePattern).join("|")})\\s*\\(`, "g"),
           // `Features.NEW_CHECKOUT.isActive()` has no argument: the receiver is the flag.
-          flagOf: (args, receiver) => (args.length ? args.map(flagOf).find(Boolean) : flagOf(receiver)),
+          flagOf: (args, receiver) => (args.length ? args.map(flagOf).find(Boolean) : aliasOf(receiver)),
         },
       ]
     : [];
@@ -142,7 +148,7 @@ function follow(
     const close = matchBracket(f.text, f.code, open, "(", ")");
     if (close === -1) continue;
     const callStart = receiverStart(f, m.index);
-    const receiver = f.text.slice(callStart, m.index).replace(/\s*\??\.\s*$/, "");
+    const receiver = withoutComments(f, callStart, m.index).replace(/\s*\??\.\s*$/, "");
     const flag = evaluator.flagOf(argumentsOf(f, open, close), receiver);
     if (!flag) continue;
     const value = wholeValue(f, callStart, close + 1);

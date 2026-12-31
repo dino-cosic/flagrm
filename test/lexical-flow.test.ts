@@ -114,9 +114,44 @@ describe("lexicalFlow evaluations", () => {
     expect(one('let a = isOn("new-checkout") // rollout\n')).toEqual(["local a new-checkout"]);
   });
 
-  it("evaluates a configured method without arguments on a flag's alias", () => {
-    expect(one("let a = Flags.NEW_CHECKOUT.isOn();")).toEqual(["local a new-checkout"]);
-    expect(one("let a = other.isOn();")).toEqual([]);
+  describe("a configured method without arguments on a flag's alias", () => {
+    it("is an evaluation, whatever whitespace and comments it has", () => {
+      expect(one("let a = Flags.NEW_CHECKOUT.isOn();")).toEqual(["local a new-checkout"]);
+      expect(one("let a = !Flags . NEW_CHECKOUT\n  .isOn( /* none */ );")).toEqual(["local a new-checkout"]);
+      expect(one("let a = DarkMode.isOn();")).toEqual(["local a dark-mode"]);
+    });
+
+    it("needs an empty argument list", () => {
+      expect(one("let a = Flags.NEW_CHECKOUT.isOn(user);")).toEqual([]);
+    });
+
+    it("needs the alias itself as the receiver", () => {
+      for (const receiver of [
+        "other",
+        "MyFlags.NEW_CHECKOUT",
+        "other.Flags.NEW_CHECKOUT",
+        "com.shop.Flags.NEW_CHECKOUT",
+        "registry().Flags.NEW_CHECKOUT",
+        "Flags.NEW_CHECKOUT.parent",
+        "Flags.NEW_CHECKOUT_V2",
+      ]) {
+        expect(one(`let a = ${receiver}.isOn();`), receiver).toEqual([]);
+      }
+    });
+
+    it("counts for the flag whose alias it is only", () => {
+      const result = flow({ "a.fake": "let a = DarkMode.isOn();" });
+      expect(result.names.filter((n) => n.flag === "new-checkout")).toEqual([]);
+    });
+
+    it("needs a configured method", () => {
+      expect(one("let a = Flags.NEW_CHECKOUT.describe();")).toEqual([]);
+    });
+
+    it("follows the whole-value rule", () => {
+      expect(one("let a = x && Flags.NEW_CHECKOUT.isOn();")).toEqual([]);
+      expect(one("let a = Flags.NEW_CHECKOUT.isOn() && x;")).toEqual([]);
+    });
   });
 
   it("never matches comments or strings", () => {
