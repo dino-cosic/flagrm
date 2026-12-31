@@ -32,21 +32,37 @@ export function componentProps(files: TsFile[], holders: Holder[], evaluates: Ev
   const out: Holder[] = [];
   for (const [name, found] of uses) {
     const declared = components.get(name) ?? [];
-    const props = new Set(found.flatMap((use) => [...use.keys()]));
-    for (const prop of props) {
-      const flags = new Set(found.flatMap((use) => use.get(prop) ?? []));
-      for (const flag of flags) {
-        const ambiguous = declared.length > 1 || found.some((use) => use.get(prop) !== flag);
-        for (const { file, fn } of declared) {
-          const read = propRead(fn, prop);
-          if (!read) continue;
-          const line = file.sf.getLineAndCharacterOfPosition(read.getStart(file.sf)).line + 1;
+    /** Per prop, how many uses pass it each flag. */
+    const passed = new Map<string, Map<string, number>>();
+    for (const use of found) {
+      for (const [prop, flag] of use) {
+        if (flag === undefined) continue;
+        const flags = passed.get(prop) ?? new Map<string, number>();
+        passed.set(prop, flags.set(flag, (flags.get(flag) ?? 0) + 1));
+      }
+    }
+    if (passed.size === 0) continue;
+    for (const { file, fn } of declared) {
+      const reads = propReads(fn);
+      for (const [prop, flags] of passed) {
+        const read = reads.get(prop);
+        if (!read) continue;
+        const line = file.sf.getLineAndCharacterOfPosition(read.getStart(file.sf)).line + 1;
+        for (const [flag, count] of flags) {
+          const ambiguous = declared.length > 1 || count < found.length;
           out.push({ flag, name: prop, kind: "parameter", file: file.file, line, ...(ambiguous ? { ambiguous } : {}) });
         }
       }
     }
   }
   return out;
+}
+
+/** Appends `value` to the list at `key`. */
+function push<T>(lists: Map<string, T[]>, key: string, value: T): void {
+  const list = lists.get(key);
+  if (list) list.push(value);
+  else lists.set(key, [value]);
 }
 
 /** The function components of `files`, by their capitalized name. */
@@ -59,7 +75,7 @@ function declaredComponents(files: TsFile[]): Map<string, Component[]> {
       fn = fn.arguments[0];
     }
     if (!(ts.isFunctionDeclaration(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) return;
-    out.set(name.text, [...(out.get(name.text) ?? []), { file, fn }]);
+    push(out, name.text, { file, fn });
   };
   for (const file of files) {
     const visit = (node: ts.Node): void => {
@@ -82,10 +98,12 @@ function componentUses(
   components: Map<string, Component[]>,
 ): Map<string, Use[]> {
   const uses = new Map<string, Use[]>();
+  /** The names that hold a flag, by their file and name. */
+  const named = new Map<string, Holder[]>();
+  for (const h of holders) {
+    if (!h.ambiguous && (h.kind === "local" || h.kind === "property")) push(named, `${h.file}\0${h.name}`, h);
+  }
   for (const file of files) {
-    const own = holders.filter(
-      (h) => h.file === file.file && !h.ambiguous && (h.kind === "local" || h.kind === "property"),
-    );
     /** The flag an attribute's value holds: a name in scope, or an evaluation. */
     const flagOf = (value: ts.Expression): string | undefined => {
       const read = skipNot(value);
@@ -94,7 +112,7 @@ function componentUses(
         for (let node: ts.Node | undefined = read; node; node = node.parent) if (node === h.fn) return true;
         return h.fn === undefined && h.cls === undefined;
       };
-      return own.find((h) => h.name === read.text && inScope(h))?.flag;
+      return named.get(`${file.file}\0${read.text}`)?.find(inScope)?.flag;
     };
     const visit = (node: ts.Node): void => {
       if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
@@ -107,7 +125,7 @@ function componentUses(
             const expr = value && ts.isJsxExpression(value) ? value.expression : undefined;
             use.set(attribute.name.getText(file.sf), expr ? flagOf(expr) : undefined);
           }
-          uses.set(name, [...(uses.get(name) ?? []), use]);
+          push(uses, name, use);
         }
       }
       ts.forEachChild(node, visit);
@@ -117,31 +135,31 @@ function componentUses(
   return uses;
 }
 
-/** Where a component reads `prop`: in its destructured first parameter, or as `props.prop`. */
-function propRead(fn: Component["fn"], prop: string): ts.Node | undefined {
+/** Where a component reads each prop: in its destructured first parameter, or as `props.x`. */
+function propReads(fn: Component["fn"]): Map<string, ts.Node> {
+  const out = new Map<string, ts.Node>();
   const parameter = fn.parameters[0]?.name;
-  if (!parameter) return undefined;
-  const element = (pattern: ts.ObjectBindingPattern) =>
-    pattern.elements.find((e) => {
-      const key = e.propertyName ?? e.name;
-      return (ts.isIdentifier(key) || ts.isStringLiteral(key)) && key.text === prop;
-    });
-  if (ts.isObjectBindingPattern(parameter)) return element(parameter);
-  if (!ts.isIdentifier(parameter)) return undefined;
+  if (!parameter) return out;
+  const add = (prop: string, node: ts.Node) => {
+    if (!out.has(prop)) out.set(prop, node);
+  };
+  const elements = (pattern: ts.ObjectBindingPattern) => {
+    for (const element of pattern.elements) {
+      const key = element.propertyName ?? element.name;
+      if (ts.isIdentifier(key) || ts.isStringLiteral(key)) add(key.text, element);
+    }
+  };
+  if (ts.isObjectBindingPattern(parameter)) elements(parameter);
+  if (!ts.isIdentifier(parameter)) return out;
   const props = parameter.text;
-  let found: ts.Node | undefined;
+  const isProps = (node: ts.Expression) => ts.isIdentifier(node) && node.text === props;
   const visit = (node: ts.Node): void => {
-    if (ts.isPropertyAccessExpression(node) && node.name.text === prop && node.expression.getText() === props) {
-      found ??= node;
-    } else if (
-      ts.isVariableDeclaration(node) &&
-      ts.isObjectBindingPattern(node.name) &&
-      node.initializer?.getText() === props
-    ) {
-      found ??= element(node.name);
+    if (ts.isPropertyAccessExpression(node) && isProps(node.expression)) add(node.name.text, node);
+    else if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name)) {
+      if (node.initializer && isProps(node.initializer)) elements(node.name);
     }
     ts.forEachChild(node, visit);
   };
   if (fn.body) visit(fn.body);
-  return found;
+  return out;
 }

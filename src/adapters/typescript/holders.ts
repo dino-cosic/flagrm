@@ -227,6 +227,8 @@ function functionSites(
 export function deriveHolders(sites: Site[], evaluates: Evaluates, seeds: Holder[] = []): Holder[] {
   type Scopes = Map<ts.Node, Map<string, Set<string>>>;
   const holders: Holder[] = [];
+  // One class or function of a file is told apart from another by where it starts.
+  const added = new Set<string>();
   const members: Scopes = new Map();
   const locals: Scopes = new Map();
   const index = (scopes: Scopes, scope: ts.Node, name: string, flag: string) => {
@@ -237,14 +239,9 @@ export function deriveHolders(sites: Site[], evaluates: Evaluates, seeds: Holder
     flags.add(flag);
   };
   const add = (h: Holder): boolean => {
-    const same = (o: Holder) =>
-      o.flag === h.flag &&
-      o.name === h.name &&
-      o.kind === h.kind &&
-      o.file === h.file &&
-      o.cls === h.cls &&
-      o.fn === h.fn;
-    if (holders.some(same)) return false;
+    const key = [h.flag, h.name, h.kind, h.file, h.cls?.pos, h.fn?.pos].join("\0");
+    if (added.has(key)) return false;
+    added.add(key);
     holders.push(h);
     if (h.ternary || h.ambiguous) return true;
     if (h.kind === "local") {

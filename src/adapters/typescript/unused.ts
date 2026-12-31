@@ -44,7 +44,21 @@ function bindings(name: ts.BindingName): ts.Identifier[] {
  */
 function beforeUsedParameter(sf: ts.SourceFile, starts: number[]): Set<number> {
   const out = new Set<number>();
-  const within = (node: ts.Node) => starts.filter((start) => start >= node.getStart(sf) && start < node.end);
+  const sorted = [...starts].sort((a, b) => a - b);
+  /** The starts inside `node`, found by halving: a large file has thousands of both. */
+  const within = (node: ts.Node) => {
+    const from = node.getStart(sf);
+    let low = 0;
+    let high = sorted.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (sorted[middle] < from) low = middle + 1;
+      else high = middle;
+    }
+    let to = low;
+    while (to < sorted.length && sorted[to] < node.end) to++;
+    return sorted.slice(low, to);
+  };
   const unused = (p: ts.ParameterDeclaration) => {
     const flagged = within(p.name);
     // One diagnostic for the whole pattern starts where the pattern does.

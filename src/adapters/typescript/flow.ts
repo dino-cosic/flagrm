@@ -27,17 +27,20 @@ import { componentProps } from "./props.js";
 import { DECLARATION_FILE, SOURCE_FILE } from "./unused.js";
 
 /** A renamed named import, as in `import { A as B }`. */
-const RENAMED_IMPORT = /\bimport\s*(?:type\s+)?(?:[\w$]+\s*,\s*)?\{[^}]*\bas\s/;
+// `[^{}]`: an `import {` that never closes is read to the next brace only.
+const RENAMED_IMPORT = /\bimport\s*(?:type\s+)?(?:[\w$]+\s*,\s*)?\{[^{}]*\bas\s/;
 
 export function typescriptFlow(ctx: ProjectContext, flags: FlagRef[], methods: string[]): FlagFlow {
   const files = parseFiles(ctx);
   const names: FlagFlowName[] = [];
+  const added = new Set<string>();
   const add = (name: Omit<FlagFlowName, "project">) => {
     // A wrapper named like an evaluation method would match every evaluation.
     if (methods.includes(name.name)) return;
-    const same = (n: FlagFlowName) =>
-      n.flag === name.flag && n.name === name.name && n.kind === name.kind && n.file === name.file;
-    if (!names.some(same)) names.push({ ...name, project: ctx.name });
+    const key = [name.flag, name.name, name.kind, name.file].join("\0");
+    if (added.has(key)) return;
+    added.add(key);
+    names.push({ ...name, project: ctx.name });
   };
   for (const name of files.flatMap((f) => importAliases(ctx, f, flags))) add(name);
   if (methods.length === 0) return { names, tests: [] };

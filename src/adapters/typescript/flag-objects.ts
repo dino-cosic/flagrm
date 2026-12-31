@@ -63,16 +63,16 @@ function memberRead(
   return { node, property };
 }
 
-/** Whether `name` is bound again by `node`, so reads below it are of something else. */
-function redeclares(node: ts.Node, name: string): boolean {
-  const binds = (pattern: ts.BindingName): boolean =>
+/** The names `node` binds for what is inside it: a function's parameters, a block's variables. */
+function boundNames(node: ts.Node): string[] {
+  const names = (pattern: ts.BindingName): string[] =>
     ts.isIdentifier(pattern)
-      ? pattern.text === name
-      : pattern.elements.some((e) => ts.isBindingElement(e) && binds(e.name));
-  if (ts.isFunctionLike(node)) return node.parameters.some((p) => binds(p.name));
-  return (
-    ts.isBlock(node) &&
-    node.statements.some((s) => ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => binds(d.name)))
+      ? [pattern.text]
+      : pattern.elements.flatMap((e) => (ts.isBindingElement(e) ? names(e.name) : []));
+  if (ts.isFunctionLike(node)) return node.parameters.flatMap((p) => names(p.name));
+  if (!ts.isBlock(node)) return [];
+  return node.statements.flatMap((s) =>
+    ts.isVariableStatement(s) ? s.declarationList.declarations.flatMap((d) => names(d.name)) : [],
   );
 }
 
@@ -99,30 +99,8 @@ export function flagReadNodes(sf: ts.SourceFile, methods: string[]): FlagReadNod
     }
   };
 
-  const reads = (declaration: ts.VariableDeclaration, name: string) => {
-    const scope = scopeOf(declaration);
-    const visit = (node: ts.Node): void => {
-      if (node !== scope && redeclares(node, name)) return;
-      if (ts.isIdentifier(node) && node.text === name && node !== declaration.name) {
-        const object = wrapped(node);
-        const member = memberRead(object);
-        const parent = object.parent;
-        if (member) {
-          const read = { property: member.property, access: `${name}.${member.property}`, line: lineOf(member.node) };
-          out.push({ read, node: member.node });
-        } else if (
-          ts.isVariableDeclaration(parent) &&
-          parent.initializer === object &&
-          ts.isObjectBindingPattern(parent.name)
-        ) {
-          destructured(parent.name);
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(scope);
-  };
-
+  /** The variables that hold a flag object, by the scope that sees them. */
+  const held = new Map<ts.Node, Map<string, ts.VariableDeclaration>>();
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && node.arguments.length === 0) {
       const callee = node.expression;
@@ -139,14 +117,55 @@ export function flagReadNodes(sf: ts.SourceFile, methods: string[]): FlagReadNod
           out.push({ read: { property: member.property, line: lineOf(member.node) }, node: member.node });
         } else if (ts.isVariableDeclaration(parent) && parent.initializer === object) {
           if (ts.isObjectBindingPattern(parent.name)) destructured(parent.name);
-          else if (ts.isIdentifier(parent.name)) reads(parent, parent.name.text);
+          else if (ts.isIdentifier(parent.name)) {
+            const scope = scopeOf(parent);
+            const names = held.get(scope) ?? new Map<string, ts.VariableDeclaration>();
+            held.set(scope, names.set(parent.name.text, parent));
+          }
         }
       }
     }
     ts.forEachChild(node, visit);
   };
   visit(sf);
-  return out;
+
+  // One walk for all of those variables, with the ones in sight at each node.
+  const inSight = new Map<string, ts.VariableDeclaration>();
+  const read = (node: ts.Identifier, declaration: ts.VariableDeclaration) => {
+    if (node === declaration.name) return;
+    const object = wrapped(node);
+    const member = memberRead(object);
+    const parent = object.parent;
+    if (member) {
+      const access = `${node.text}.${member.property}`;
+      out.push({ read: { property: member.property, access, line: lineOf(member.node) }, node: member.node });
+    } else if (
+      ts.isVariableDeclaration(parent) &&
+      parent.initializer === object &&
+      ts.isObjectBindingPattern(parent.name)
+    ) {
+      destructured(parent.name);
+    }
+  };
+  const walk = (node: ts.Node): void => {
+    const hidden: Array<[string, ts.VariableDeclaration | undefined]> = [];
+    const see = (name: string, declaration: ts.VariableDeclaration | undefined) => {
+      hidden.push([name, inSight.get(name)]);
+      if (declaration) inSight.set(name, declaration);
+      else inSight.delete(name);
+    };
+    if (inSight.size > 0) for (const name of boundNames(node)) if (inSight.has(name)) see(name, undefined);
+    for (const [name, declaration] of held.get(node) ?? []) see(name, declaration);
+    const declaration = ts.isIdentifier(node) ? inSight.get(node.text) : undefined;
+    if (declaration) read(node as ts.Identifier, declaration);
+    ts.forEachChild(node, walk);
+    for (const [name, before] of hidden.reverse()) {
+      if (before) inSight.set(name, before);
+      else inSight.delete(name);
+    }
+  };
+  if (held.size > 0) walk(sf);
+  return out.sort((a, b) => a.node.pos - b.node.pos);
 }
 
 /** Reads of the object a configured method returns when it is called without arguments. */
