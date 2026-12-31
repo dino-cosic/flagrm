@@ -151,3 +151,19 @@ describe("many hooks imported through an alias", { timeout: 300_000 }, () => {
     expect(performance.now() - started).toBeLessThan(LIMIT);
   });
 });
+
+describe("many flags read from flag objects", { timeout: 120_000 }, () => {
+  it("are matched without going through every flag for each read", () => {
+    const flags = Array.from({ length: 20_000 }, (_, i) => ({ flag: `flag-${i}`, aliases: [] }));
+    const text = flags.map((_, i) => `const f${i} = useFlags(); f${i}.flag${i};\n`).join("");
+    fs.writeFileSync(
+      path.join(tmp, "flagrm.config.yaml"),
+      "projects:\n  - { name: web, adapter: typescript, path: . }\n",
+    );
+    fs.writeFileSync(path.join(tmp, "a.ts"), text);
+    const config = loadConfig({}, tmp);
+    const ctx = createProjectContext(config.projects[0], config);
+    const found = within(() => getAdapter("typescript").flow?.(ctx, flags));
+    expect(found?.names.length).toBeGreaterThanOrEqual(20_000);
+  });
+});

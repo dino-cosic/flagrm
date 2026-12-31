@@ -3,17 +3,15 @@
  * constants, functions and hooks that only return it (`holders.ts`), the flags
  * read from a flag object (`flag-objects.ts`) and, one hop further, a
  * component's prop (`props.ts`). Calls of the functions found are followed one
- * more pass. Each file is parsed once, never type-checked.
+ * more pass. Each file is parsed once, with discovery, never type-checked.
  */
 
-import path from "node:path";
 import ts from "typescript";
 import type { FlagFlow, FlagRef, ProjectContext } from "../../core/adapter.js";
 import { camelKey } from "../../core/flag-words.js";
-import { isTestPath } from "../../core/scan.js";
 import type { FlagFlowName } from "../../core/types.js";
 import { flagOfArgument, importAliases } from "./aliases.js";
-import { flagReadNodes } from "./flag-objects.js";
+import { analysis } from "./analysis.js";
 import {
   collectSites,
   deriveHolders,
@@ -23,10 +21,8 @@ import {
   skipNot,
   type TsFile,
 } from "./holders.js";
-import { projectModules } from "./modules.js";
 import { componentProps } from "./props.js";
 import { DECLARATION_FILE, SOURCE_FILE } from "./unused.js";
-import { flagCalls } from "./wrappers.js";
 
 /** A renamed named import, as in `import { A as B }`. */
 // `[^{}]`: an `import {` that never closes is read to the next brace only.
@@ -48,7 +44,7 @@ export function typescriptFlow(ctx: ProjectContext, flags: FlagRef[], methods: s
   if (methods.length === 0) return { names, tests: [] };
 
   const code = files.filter((f) => !f.isTest);
-  const { reads, seeds } = flagObjects(ctx, code, flags, methods, add);
+  const { reads, seeds } = flagObjects(ctx, code, flags, add);
   const call = evaluationMatcher(methods, flagOfArgument(flags, names));
   const sites = collectSites(code, { functions: true });
   const declared = declarations(code);
@@ -81,20 +77,20 @@ export function typescriptFlow(ctx: ProjectContext, flags: FlagRef[], methods: s
 /** The non-test sources, and the tests that rename an import. */
 function parseFiles(ctx: ProjectContext): TsFile[] {
   const files: TsFile[] = [];
+  const { sources, parse, isTest: testFile } = analysis(ctx);
   for (const file of ctx.files) {
     if (!SOURCE_FILE.test(file) || DECLARATION_FILE.test(file)) continue;
-    const text = ctx.text(file);
+    const text = sources.get(file);
     if (text === undefined) continue;
-    const isTest = isTestPath(path.relative(ctx.root, file));
+    const isTest = testFile(file);
     if (isTest && !RENAMED_IMPORT.test(text)) continue;
-    files.push({ file, text, sf: ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true), isTest });
+    files.push({ file, text, sf: parse(file), isTest });
   }
   return files;
 }
 
-/** The flag spelled like a property of a flag object: the only one, or else the one named exactly so. */
-function flagOfProperty(flags: FlagRef[], property: string): string | undefined {
-  const spelled = flags.filter((f) => camelKey(f.flag) === property);
+/** Of the flags spelled like a property of a flag object: the only one, or else the one named exactly so. */
+function flagOfProperty(spelled: FlagRef[], property: string): string | undefined {
   return (spelled.length === 1 ? spelled[0] : spelled.find((f) => f.flag === property))?.flag;
 }
 
@@ -106,32 +102,24 @@ function flagObjects(
   ctx: ProjectContext,
   files: TsFile[],
   flags: FlagRef[],
-  methods: string[],
   add: (name: Omit<FlagFlowName, "project">) => void,
 ): { reads: Map<ts.Node, string>; seeds: Holder[] } {
   const reads = new Map<ts.Node, string>();
   const seeds: Holder[] = [];
-  const sources = new Map<string, string>();
-  for (const file of ctx.files) {
-    const text = SOURCE_FILE.test(file) ? ctx.text(file) : undefined;
-    if (text !== undefined) sources.set(file, text);
+  // Looked up once: every read asks, and a project can hold thousands of each.
+  const spelled = new Map<string, FlagRef[]>();
+  for (const f of flags) {
+    const key = camelKey(f.flag);
+    const same = spelled.get(key);
+    if (same) same.push(f);
+    else spelled.set(key, [f]);
   }
-  const parsed = new Map(files.map((f) => [f.file, f.sf]));
-  const parse = (file: string) => {
-    let sf = parsed.get(file);
-    if (!sf) parsed.set(file, (sf = ts.createSourceFile(file, sources.get(file) ?? "", ts.ScriptTarget.Latest, true)));
-    return sf;
-  };
-  const calls = flagCalls(sources, methods, projectModules(ctx), parse, (file) =>
-    isTestPath(path.relative(ctx.root, file)),
-  );
-  for (const { file, text, sf } of files) {
-    const reading = methods.some((m) => text.includes(m)) || text.includes("withLDConsumer") || calls.mentions(text);
-    if (!reading) continue;
-    for (const { read, node } of flagReadNodes(sf, methods, (call) => calls.of(call, file))) {
+  const project = analysis(ctx);
+  for (const { file } of files) {
+    for (const { read, node } of project.reads(file)) {
       // Only what is certain may be recorded.
       if (read.uncertain) continue;
-      const flag = flagOfProperty(flags, read.property);
+      const flag = flagOfProperty(spelled.get(read.property) ?? [], read.property);
       if (!flag) continue;
       if (!ts.isBindingElement(node)) reads.set(node, flag);
       if (read.access) add({ flag, name: read.access, kind: "alias", file, line: read.line });

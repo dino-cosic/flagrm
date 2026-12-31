@@ -400,7 +400,9 @@ Known limits:
 - Search for flag reads yourself behind a hook with more than the one return, a
   service method, a hook of another configured project (or add them to
   `methods`), an object passed as a prop or argument, or a `withLDConsumer`
-  component from another file.
+  component from another file. The same goes for a hook reached through
+  `export * as h from`, `await import()`, or an alias only the bundler config
+  declares (other than `@/`, `~` and `#`).
 - A read flagrm isn't sure of fails `verify`, but isn't listed or recorded: a
   hook nothing imports (auto-imports), one behind a path alias that two files
   export or that is a default import, and an expression that holds another

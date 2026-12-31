@@ -332,9 +332,7 @@ export function flagCalls(
 
   const mentions = (text: string): boolean => {
     if (anyDefault && /\bimport\b|\brequire\(/.test(text)) return true;
-    if (names.size === 0) return false;
-    for (const [word] of text.matchAll(IDENTIFIER)) if (names.has(word)) return true;
-    return false;
+    return mentionsAny(text, names);
   };
 
   /** Adds the names of the functions of `file` that give a flag object, and of renamed re-exports of them. */
@@ -363,24 +361,41 @@ export function flagCalls(
   };
 
   // The files that call a method, then those that mention what was found there, and so on. A
-  // function may rest on one found later, so those read are gone through again while names grow.
+  // function may rest on one found later, so a file read is gone through again when it mentions a
+  // name found since, and only then: no other can come out differently.
   const read = new Set<string>();
   let wanted = (text: string) => methods.some((method) => text.includes(method));
+  let added = new Set<string>();
+  let defaulted = false;
   for (let round = 0; round <= MAX_DEPTH; round++) {
     const next = [...sources].filter(([file, text]) => !read.has(file) && !isTest(file) && wanted(text));
-    for (const [file] of next) read.add(file);
+    const again = [...read].filter((file) => defaulted || mentionsAny(sources.get(file) ?? "", added));
+    if (next.length === 0 && again.length === 0) break;
     const known = names.size;
+    const hadDefault = anyDefault;
     // What was looked up before these names were known may differ now.
     exports.clear();
     several.clear();
-    for (const file of read) declare(file);
-    if (next.length === 0 && names.size === known) break;
+    for (const file of again) declare(file);
+    for (const [file] of next) {
+      read.add(file);
+      declare(file);
+    }
+    added = new Set([...names].slice(known));
+    defaulted = anyDefault && !hadDefault;
     wanted = mentions;
   }
   exports.clear();
   several.clear();
 
   return { of: (call, file) => of(call, file), mentions };
+}
+
+/** Whether one of `names` is written in `text`. */
+function mentionsAny(text: string, names: Set<string>): boolean {
+  if (names.size === 0) return false;
+  for (const [word] of text.matchAll(IDENTIFIER)) if (names.has(word)) return true;
+  return false;
 }
 
 /** Whether `sf` itself declares what it exports as `name`, rather than passing on another file's. */
