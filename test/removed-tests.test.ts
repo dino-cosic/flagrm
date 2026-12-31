@@ -889,3 +889,34 @@ describe("tests matched by their declaration", () => {
     });
   });
 });
+
+describe("declarations that hold brackets or backticks", () => {
+  // Written without `${` in a plain string, which the linter takes for a mistake.
+  const hole = (code: string) => `$\{${code}}`;
+  const table = (value: string) => `\`\n  a\n  ${hole(value)}\n\``;
+
+  it.each([
+    ["a template", "`n`"],
+    ["templates two deep", `\`x ${hole("`y`")} z\``],
+    ["a string and an object holding brackets", `f({ a: "}" }, ")")`],
+    ["a regex with slashes", "s.replace(/\\//g, x)"],
+  ])("reads a JavaScript table holding %s", (_, value) => {
+    expect(declaredTests(`it.each${table(value)}("t", f);\n`, "a.test.ts")).toEqual(["t"]);
+    const text = `describe.each${table(value)}("d", () => {\n  it("x", f);\n});\n`;
+    expect(declaredTests(text, "a.test.ts")).toEqual(["d › x"]);
+  });
+
+  it("finds no test behind a template that doesn't close", () => {
+    expect(declaredTests(`it.each\`\n ${hole("`n`")}\n("t", f);\n`, "a.test.ts")).toEqual([]);
+  });
+
+  it.each([
+    ["a generic class", "class TestGeneric[T]:\n    def test_x(self):\n        pass\n", "test_a.TestGeneric.test_x"],
+    ["a generic function", "def test_x[T](value: T):\n    pass\n", "test_a.test_x"],
+  ])("finds the Python test in %s", (_, before, name) => {
+    const files = [{ rel: "test_a.py", before, now: "" }];
+    expect(classifyRemovedTests([name], [], [], ctx(), files).deleted).toEqual([name]);
+    const commented = [{ rel: "test_a.py", before, now: before.replace(/^/gm, "# ") }];
+    expect(classifyRemovedTests([name], [], [], ctx(), commented).deleted).toEqual([]);
+  });
+});

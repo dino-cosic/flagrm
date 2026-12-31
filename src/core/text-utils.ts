@@ -101,3 +101,53 @@ export function* lineLiterals(text: string, quotes = /["'`]/g): Generator<{ inde
     next.lastIndex = literal.end;
   }
 }
+
+/**
+ * Reads the template literal whose backtick is at `at`, for ascending `at`: the
+ * offset after it, undefined when none opens there or it doesn't close. Its
+ * `${…}` may hold strings, comments and templates of their own, which
+ * `computeLexicalMask` doesn't follow. Each character is read once: every
+ * template met on the way is remembered.
+ */
+export function templateReader(text: string): (at: number) => number | undefined {
+  const ends = new Map<number, number>();
+  const literal = literalReader(text, "line");
+  let read = 0;
+  const scan = (start: number) => {
+    // The open templates, by their backtick, and the holes in them, by the depth of their braces.
+    const open: Array<{ template: number } | { braces: number }> = [{ template: start }];
+    let i = start + 1;
+    while (open.length && i < text.length) {
+      const top = open[open.length - 1];
+      const c = text[i];
+      if ("template" in top) {
+        if (c === "\\") i += 2;
+        else if (c === "`") {
+          ends.set(top.template, ++i);
+          open.pop();
+        } else if (c === "$" && text[i + 1] === "{") {
+          open.push({ braces: 0 });
+          i += 2;
+        } else i++;
+      } else if (c === "`") open.push({ template: i++ });
+      else if (c === '"' || c === "'") i = literal(i)?.end ?? i + 1;
+      else if (c === "/" && text[i + 1] === "*") {
+        const end = text.indexOf("*/", i + 2);
+        i = end === -1 ? text.length : end + 2;
+      } else if (c === "/" && text[i + 1] === "/" && text[i - 1] !== "\\") {
+        // Not a comment after `\`: that is the end of a regex such as `/\//g`.
+        const end = text.indexOf("\n", i);
+        i = end === -1 ? text.length : end;
+      } else {
+        if (c === "{") top.braces++;
+        else if (c === "}" && top.braces-- === 0) open.pop();
+        i++;
+      }
+    }
+    read = i;
+  };
+  return (at) => {
+    if (at >= read && text[at] === "`") scan(at);
+    return ends.get(at);
+  };
+}

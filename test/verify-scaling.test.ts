@@ -58,6 +58,20 @@ describe("declaredTests on JavaScript", () => {
     expect(declaredTests('it.each(rows("a", fn);\nit.skipIf(ci("b", fn);\n', "a.test.ts")).toEqual([]);
   });
 
+  it.each([
+    ["templates that don't close", big("it.each`\n"), []],
+    ["holes that don't close", big(`it.each\`$\{`), []],
+    [
+      "deeply nested templates",
+      `it.each${["`$", "{"].join("").repeat(200_000)}${"}`".repeat(200_000)}("kept", fn);`,
+      ["kept"],
+    ],
+    ["many templates in one hole", `it.each\`$\{${big("it.each`a`;\n")}}\`("kept", fn);`, ["kept"]],
+    ["quotes that don't close in a hole", `it.each\`$\{${big("\\'")}`, []],
+  ])("stays linear on %s", (_, text, expected) => {
+    expect(within(() => declaredTests(text, "a.ts"))).toEqual(expected);
+  });
+
   it("stays linear on unfinished calls", () => {
     expect(within(() => declaredTests(big("it.each(\n"), "a.ts"))).toEqual([]);
   });

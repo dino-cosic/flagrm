@@ -81,7 +81,7 @@ function declarationsOf(file: string, name: string, source: { text: string }): n
   const count = (pattern: RegExp) => text.match(pattern)?.length ?? 0;
   if (file.endsWith(".go")) return count(new RegExp(`\\bfunc\\s+${escapeRegExp(name.split("/")[0])}\\s*\\(`, "g"));
   if (file.endsWith(".py"))
-    return count(new RegExp(`\\bdef\\s+${escapeRegExp(name.replace(/\[.*\]$/s, ""))}\\s*\\(`, "g"));
+    return count(new RegExp(`\\bdef\\s+${escapeRegExp(name.replace(/\[.*\]$/s, ""))}\\s*[([]`, "g"));
   if (file.endsWith(".java")) {
     const method = /^([\w$]+)(?:[({].*)?$/s.exec(name)?.[1];
     // A name only an annotation gives: its display name, or a row of a parameterized test.
@@ -348,8 +348,8 @@ const declaredIn = memo((scope: Line[]) => {
   const at = new Map(scope.map((line, i) => [line, i]));
   for (const line of members(scope)) {
     if (/^pytestmark\b/.test(line.text)) marks.push(line);
-    const cls = /^class\s+([^\s(:]+)/.exec(line.text)?.[1];
-    const fn = /^(?:async\s+)?def\s+([^\s(]+)\s*\(/.exec(line.text)?.[1];
+    const cls = /^class\s+([^\s([:]+)/.exec(line.text)?.[1];
+    const fn = /^(?:async\s+)?def\s+([^\s([]+)\s*[([]/.exec(line.text)?.[1];
     if (cls && !classes.has(cls)) classes.set(cls, at.get(line) as number);
     if (fn && !functions.has(fn)) functions.set(fn, at.get(line) as number);
   }
@@ -483,7 +483,7 @@ const parametrizedFixture = memo((file: Code) =>
 );
 
 const classNames = memo(
-  (file: Code) => new Set(logicalLines(file).flatMap((l) => /^class\s+([^\s(:]+)/.exec(l.text)?.[1] ?? [])),
+  (file: Code) => new Set(logicalLines(file).flatMap((l) => /^class\s+([^\s([:]+)/.exec(l.text)?.[1] ?? [])),
 );
 
 // --- Java ----------------------------------------------------------------------

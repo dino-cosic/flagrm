@@ -11,8 +11,8 @@ import path from "node:path";
 import { flagWords, words } from "../flag-words.js";
 import { fileAt } from "../git.js";
 import { memo } from "../memo.js";
-import { computeCommentMask, computeLexicalMask, escapeRegExp, isTestPath, LEX_CODE, LEX_STRING } from "../scan.js";
-import { bracketPairs, lineLiterals, literalReader } from "../text-utils.js";
+import { computeCodeMask, computeCommentMask, escapeRegExp, isTestPath } from "../scan.js";
+import { bracketPairs, lineLiterals, literalReader, templateReader } from "../text-utils.js";
 import type { RecordedName } from "../types.js";
 import { commentedOut, removedDeclaration, type TestLocation } from "./test-declarations.js";
 import { JUNIT_SEPARATOR, testKey } from "./test-results.js";
@@ -262,17 +262,13 @@ function read(pattern: RegExp, text: string, at: number): string {
  * their matching bracket: a regex that looks for the title past them
  * backtracks exponentially.
  */
-function* jsCalls(text: string, mask: Uint8Array, code: Uint8Array) {
+function* jsCalls(text: string, code: Uint8Array) {
   const pairs = bracketPairs(text, code);
   const literal = literalReader(text, "any");
   const skip = (at: number) => at + read(SPACE, text, at).length;
   /** After the argument list opening at `at`; undefined when there is none or it is unbalanced. */
   const afterList = (at: number) => (text[at] === "(" && pairs[at] > at ? pairs[at] + 1 : undefined);
-  const afterTemplate = (at: number) => {
-    let end = at + 1;
-    while (end < text.length && mask[end] === LEX_STRING) end++;
-    return text[end - 1] === "`" && end > at + 1 ? end : undefined;
-  };
+  const afterTemplate = templateReader(text);
   /** After the modifier whose name starts at `at`. */
   const afterModifier = (at: number) => {
     const word = read(WORD, text, at);
@@ -302,13 +298,12 @@ function* jsCalls(text: string, mask: Uint8Array, code: Uint8Array) {
 
 /** `it`/`test` titles prefixed with the titles of the `describe` blocks around them (by brace depth over code). */
 export function jsTests(text: string): string[] {
-  const mask = computeLexicalMask(text, "slash");
-  const code = mask.map((c) => (c === LEX_CODE ? 1 : 0));
+  const code = computeCodeMask(text);
   const out: string[] = [];
   const open: Array<{ title: string; depth: number }> = [];
   let depth = 0;
   let pos = 0;
-  for (const m of jsCalls(text, mask, code)) {
+  for (const m of jsCalls(text, code)) {
     for (; pos < m.index; pos++) if (code[pos]) depth += text[pos] === "{" ? 1 : text[pos] === "}" ? -1 : 0;
     while (open.length && open[open.length - 1].depth >= depth) open.pop();
     if (/describe|context|suite/.test(m.call)) open.push({ title: m.title, depth });

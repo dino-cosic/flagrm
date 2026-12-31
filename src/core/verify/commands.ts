@@ -417,7 +417,7 @@ const NOT_CODE =
 const TEST_DECLARATION: Record<string, (text: string) => boolean> = {
   ".go": (text) => /^func\s+(?:\([^()]*\)\s*)?(?:Test|Fuzz|Example)\w*\s*\(/m.test(text),
   // A test class may only inherit its tests.
-  ".py": (text) => /^[^\S\n]*(?:async\s+)?def\s+test\w*\s*\(/m.test(text) || declaresTestClass(text),
+  ".py": (text) => /^[^\S\n]*(?:async\s+)?def\s+test\w*\s*[([]/m.test(text) || declaresTestClass(text),
 };
 
 /**
