@@ -128,3 +128,57 @@ describe("assertOwnNames", () => {
     ).resolves.toBeUndefined();
   });
 });
+
+describe("Python names", () => {
+  const PY = [
+    { flag: "new-checkout", aliases: ["Flags.NEW_CHECKOUT"] },
+    { flag: "dark-mode", aliases: ["Flags.DARK_MODE"] },
+  ];
+  const py = (name: string) => nameReads(workspace(), name, undefined, PY).map((r) => r.flags);
+
+  beforeEach(() => {
+    write(
+      "flagrm.config.yaml",
+      "projects:\n  - name: api\n    adapter: generic\n    methods: [is_enabled]\n    path: api\n    build: false\n    test: false\n",
+    );
+    write(
+      "api/features.py",
+      [
+        "def dark_mode_on(user):",
+        '    """Not the "new-checkout" switch."""',
+        "",
+        "    # nor new-checkout",
+        "    half = user.id // 2",
+        '    return is_enabled("dark-mode", half)',
+        'UNRELATED = is_enabled("new-checkout")',
+        "",
+        "class Checkout:",
+        "    async def express_on(self) -> bool:",
+        "        return await is_enabled(Flags.NEW_CHECKOUT)",
+        "",
+        "    def show(self):",
+        "        if dark_mode_on:",
+        '            self.theme: str = pick(is_enabled("dark-mode"),',
+        "                                  Flags.NEW_CHECKOUT)",
+        "        with (promo := is_enabled(Flags.DARK_MODE)):",
+        "            return {dark_mode_on: 1}",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("reads a def up to the next line indented no deeper, and other statements to their end", () => {
+    expect(py("dark_mode_on")).toEqual([["dark-mode"]]);
+    expect(py("express_on")).toEqual([["new-checkout"]]);
+    expect(py("UNRELATED")).toEqual([["new-checkout"]]);
+    expect(py("theme")).toEqual([["new-checkout", "dark-mode"]]);
+    expect(py("promo")).toEqual([["dark-mode"]]);
+  });
+
+  it("refuses a name that reads only another flag", async () => {
+    const agent = { name: "dark_mode_on", kind: "wrapper" as const, source: "agent" as const };
+    await expect(assertOwnNames(tmp, workspace(), "new-checkout", [agent])).rejects.toThrow(
+      '"dark_mode_on" reads dark-mode, not new-checkout (api/features.py:1); not recorded.',
+    );
+  });
+});

@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { globSync } from "tinyglobby";
 import { memo } from "../memo.js";
+import { blockEnd, decoratorsAbove, type PythonLine, pythonLines } from "../python-lines.js";
 import {
   commentSyntax,
   computeLexicalMask,
@@ -298,40 +299,11 @@ function goQuery(owner: string, own: string, rel: string, location: TestLocation
 
 // --- Python --------------------------------------------------------------------
 
-/** A statement up to the line end outside brackets and strings. */
-interface Line {
-  from: number;
-  to: number;
-  indent: number;
-  text: string;
-}
-
-const logicalLines = memo(({ text, mask, code }: Code): Line[] => {
-  const out: Line[] = [];
-  let depth = 0;
-  let from = 0;
-  for (let i = 0; i <= text.length; i++) {
-    if (code[i] && "([{".includes(text[i])) depth++;
-    else if (code[i] && ")]}".includes(text[i])) depth--;
-    if (i < text.length && !(text[i] === "\n" && depth <= 0 && mask[i] !== LEX_STRING)) continue;
-    const line = text.slice(from, i);
-    const indent = line.length - line.trimStart().length;
-    const start = from + indent;
-    if (line.trim() && mask[start] !== LEX_COMMENT) out.push({ from: start, to: i, indent, text: line.trim() });
-    from = i + 1;
-  }
-  return out;
-});
-
-/** The lines below `lines[at]` that are indented deeper. */
-function block(lines: Line[], at: number): Line[] {
-  let end = at + 1;
-  while (end < lines.length && lines[end].indent > lines[at].indent) end++;
-  return lines.slice(at + 1, end);
-}
+/** A file's {@link pythonLines}, read once. */
+const logicalLines = memo(({ text, mask }: Code) => pythonLines(text, mask));
 
 /** The lines that belong to this scope: those of an `if` or `try` included, those of a class or function not. */
-function members(lines: Line[]): Line[] {
+function members(lines: PythonLine[]): PythonLine[] {
   let below: number | undefined;
   return lines.filter((line) => {
     if (below !== undefined && line.indent > below) return false;
@@ -341,8 +313,8 @@ function members(lines: Line[]): Line[] {
 }
 
 /** A scope's `pytestmark` lines, and where it first declares each class and function. */
-const declaredIn = memo((scope: Line[]) => {
-  const marks: Line[] = [];
+const declaredIn = memo((scope: PythonLine[]) => {
+  const marks: PythonLine[] = [];
   const classes = new Map<string, number>();
   const functions = new Map<string, number>();
   const at = new Map(scope.map((line, i) => [line, i]));
@@ -356,15 +328,8 @@ const declaredIn = memo((scope: Line[]) => {
   return { marks, classes, functions };
 });
 
-/** The decorator lines directly above `lines[at]`. */
-function decoratorsAbove(lines: Line[], at: number): Line[] {
-  let first = at;
-  while (first > 0 && lines[first - 1].indent === lines[at].indent && lines[first - 1].text.startsWith("@")) first--;
-  return lines.slice(first, at);
-}
-
 /** How many values the `parametrize` decorators on a test and its classes list; undefined when a list isn't literal. */
-function parametrizeRows(file: Code, decorators: Line[]): number | undefined {
+function parametrizeRows(file: Code, decorators: PythonLine[]): number | undefined {
   let rows = 0;
   for (const line of decorators) {
     const call = /^@\s*[\w.]*\bparametrize\s*\(/.exec(line.text);
@@ -438,8 +403,8 @@ function pythonQuery(owner: string, own: string, rel: string, before: Code, loca
   const name = own.replace(/\[.*\]$/s, "");
   const find = (file: Code) => {
     let scope = logicalLines(file);
-    const decorators: Line[] = [];
-    const marks: Line[] = [];
+    const decorators: PythonLine[] = [];
+    const marks: PythonLine[] = [];
     const declared = (kind: "classes" | "functions", of: string) => {
       const inScope = declaredIn(scope);
       marks.push(...inScope.marks);
@@ -456,7 +421,7 @@ function pythonQuery(owner: string, own: string, rel: string, before: Code, loca
       inherits ||= bases
         .split(",")
         .some((b) => !/^(?:object|(?:unittest\.)?(?:IsolatedAsyncio)?TestCase)?$/.test(b.trim()));
-      scope = block(scope, at);
+      scope = scope.slice(at + 1, blockEnd(scope, at));
     }
     if (declared("functions", name) === undefined) return undefined;
     const elsewhere = inherits || marks.some((l) => /\bparametrize\b/.test(l.text)) || parametrizedFixture(file);

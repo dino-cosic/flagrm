@@ -14,13 +14,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { workspaceText } from "../file-text.js";
 import { fileAt } from "../git.js";
-import { commentSyntax, computeLexicalMask, escapeRegExp, LEX_COMMENT } from "../scan.js";
+import { decoratorsAbove, lineContaining, pythonLines } from "../python-lines.js";
+import { commentSyntax, computeLexicalMask, escapeRegExp, isTestPath, LEX_COMMENT } from "../scan.js";
 import { SourceText } from "../source-text.js";
 import type { CheckFinding } from "../types.js";
 import type { VerifyContext } from "./context.js";
 
 /** Files whose identifiers can be declarations the removal orphaned. */
-const CODE_FILE = /\.(cs|ts|tsx|mts|cts|js|jsx|mjs|cjs|go|java|kt)$/;
+const CODE_FILE = /\.(cs|ts|tsx|mts|cts|js|jsx|mjs|cjs|go|java|kt|py)$/;
 
 /** Identifiers of 4+ characters: shorter ones (`id`, `Run`) are too common to mean anything here. */
 const IDENT = /[A-Za-z_]\w{3,}/g;
@@ -41,6 +42,11 @@ const KEYWORDS = new Set(
     "Task Void Boolean String Object Unit init operator implicit explicit event delegate goto sizeof stackalloc " +
     "volatile extern partial global nameof value get set add remove inline data sealed open lateinit companion"
   ).split(" "),
+);
+
+/** Python's keywords of 4+ characters that the list above lacks; apart, so that no other language loses a name. */
+const PYTHON_KEYWORDS = new Set(
+  "None True False elif except finally lambda nonlocal pass raise with assert".split(" "),
 );
 
 const MODIFIERS =
@@ -89,6 +95,13 @@ export function declares(file: string, line: string, name: string): boolean {
   if (file.endsWith(".go")) {
     return new RegExp(`\\bfunc\\s+(?:\\([^)]*\\)\\s*)?${n}\\s*[([]|\\b(?:type|var|const)\\s+${n}\\b`).test(line);
   }
+  if (file.endsWith(".py")) {
+    // `name=value,` on a line of its own is a keyword argument, not a variable.
+    return (
+      new RegExp(`^\\s*(?:(?:async\\s+)?def\\s+${n}\\s*\\(|class\\s+${n}\\b)`).test(line) ||
+      (new RegExp(`^\\s*${n}\\s*(?::[^=]+)?=(?!=)`).test(line) && !/,\s*$/.test(line))
+    );
+  }
   return false;
 }
 
@@ -99,6 +112,16 @@ interface Occurrences {
   count: number;
   /** Offset of the first occurrence. */
   first: number;
+}
+
+/** A Python declaration something else may call: below a decorator, a dunder or a test that pytest collects. */
+function calledFromOutside(project: string, file: string, text: string, offset: number, name: string): boolean {
+  if (!file.endsWith(".py")) return false;
+  if (/^__\w+__$/.test(name)) return true;
+  if (/^[Tt]est/.test(name) && isTestPath(path.relative(project, file))) return true;
+  const lines = pythonLines(text, computeLexicalMask(text, "hash"));
+  const at = lineContaining(lines, offset);
+  return at >= 0 && decoratorsAbove(lines, at).length > 0;
 }
 
 /** Each identifier's occurrences outside comments (`only`: just these identifiers). */
@@ -145,7 +168,8 @@ export function orphanFindings(v: VerifyContext): CheckFinding[] {
     add(nowInChanged, is);
     if (!CODE_FILE.test(file)) continue;
     for (const [name, { count }] of was) {
-      if (count > (is.get(name)?.count ?? 0) && !recorded.has(name) && !KEYWORDS.has(name)) candidates.add(name);
+      if (count <= (is.get(name)?.count ?? 0) || recorded.has(name) || KEYWORDS.has(name)) continue;
+      if (!(file.endsWith(".py") && PYTHON_KEYWORDS.has(name))) candidates.add(name);
     }
   }
   if (candidates.size === 0) return [];
@@ -169,6 +193,8 @@ export function orphanFindings(v: VerifyContext): CheckFinding[] {
     if (total !== 1 || wasTotal < 2 || !at) continue;
     const source = new SourceText(at.file, at.text);
     if (!declares(at.file, source.snippet(at.offset), name)) continue;
+    const root = v.projects.find(({ ctx }) => ctx.name === at.project)?.ctx.root ?? v.root;
+    if (calledFromOutside(root, at.file, at.text, at.offset, name)) continue;
     findings.push({
       severity: "warn",
       message: `${name} is now referenced only where it is declared: delete it if only the OFF path used it`,

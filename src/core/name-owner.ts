@@ -4,6 +4,8 @@
  * literals and qualified names in what follows, up to the end of that
  * statement or body. Lexical like the rest of discovery (comments and strings
  * masked), so it works for TypeScript and C# alike and misses unusual shapes.
+ * Python is read by its lines: a `def`'s body by indentation, any other
+ * statement to its end.
  *
  * `baseline --name` refuses a name that reads only other flags: once
  * recorded, `leftovers` would make the agent delete another flag's code, and
@@ -14,6 +16,7 @@ import path from "node:path";
 import type { FlagRef, Workspace } from "./adapter.js";
 import { UsageError } from "./errors.js";
 import { buildInventory } from "./inventory.js";
+import { blockEnd, lineContaining, type PythonLine, pythonLines } from "./python-lines.js";
 import { commentSyntax, computeLexicalMask, escapeRegExp, LEX_CODE, LEX_STRING } from "./scan.js";
 import { SourceText } from "./source-text.js";
 import type { RecordedName } from "./types.js";
@@ -45,19 +48,26 @@ export function nameReads(
   const seen = new Set<string>();
   for (const { ctx } of projects) {
     for (const file of ctx.files) {
-      if (seen.has(file) || (only && !only.has(file)) || commentSyntax(file) !== "slash") continue;
+      const python = file.endsWith(".py");
+      if (seen.has(file) || (only && !only.has(file)) || (!python && commentSyntax(file) !== "slash")) continue;
       seen.add(file);
       const text = ctx.text(file);
       if (text === undefined) continue;
       if (!text.includes(name)) continue;
-      const mask = computeLexicalMask(text, "slash");
+      const mask = computeLexicalMask(text, python ? "hash" : "slash");
+      const lines = python ? pythonLines(text, mask) : undefined;
       const source = new SourceText(file, text);
       for (const m of text.matchAll(word)) {
         if (mask[m.index] !== LEX_CODE) continue;
         const after = m.index + name.length;
-        if (!isSite(text, mask, m.index, after)) continue;
-        const body = text.slice(after, statementEnd(text, mask, after));
-        out.push({ file, line: source.position(m.index).line, flags: flagsIn(body, flags) });
+        const end = lines
+          ? pythonSiteEnd(lines, text, m.index, after)
+          : isSite(text, mask, m.index, after)
+            ? statementEnd(text, mask, after)
+            : undefined;
+        if (end === undefined) continue;
+        const body = text.slice(after, end);
+        out.push({ file, line: source.position(m.index).line, flags: flagsIn(body, flags, python) });
       }
     }
   }
@@ -103,6 +113,16 @@ function isSite(text: string, mask: Uint8Array, start: number, after: number): b
   return false;
 }
 
+/** Where the Python declaration or assignment of the name at `start..after` ends, or undefined when it is neither. */
+function pythonSiteEnd(lines: PythonLine[], text: string, start: number, after: number): number | undefined {
+  const at = lineContaining(lines, start);
+  if (at < 0) return undefined;
+  if (/\b(?:def|class)[ \t]+$/.test(text.slice(lines[at].from, start))) return lines[blockEnd(lines, at) - 1].to;
+  // `x =`, `x: T =` and `x :=`; a dictionary key or `if x:` has no `=` before a comma or the line's end.
+  const rest = text.slice(after, lines[at].to);
+  return /^[ \t]*(?:=(?!=)|:=|:[^=,:{}\n]+=(?!=))/.test(rest) ? lines[at].to : undefined;
+}
+
 /** Where the statement or body starting at `from` ends: `;` or `,` at depth 0, a closing bracket below it, or a `{` body's `}`. */
 function statementEnd(text: string, mask: Uint8Array, from: number): number {
   let depth = 0;
@@ -122,12 +142,13 @@ function statementEnd(text: string, mask: Uint8Array, from: number): number {
 }
 
 /** The flags whose literal (quoted) or qualified name (in code) occurs in `body`. */
-function flagsIn(body: string, flags: FlagRef[]): string[] {
-  const mask = computeLexicalMask(body, "slash");
+function flagsIn(body: string, flags: FlagRef[], python: boolean): string[] {
+  const mask = computeLexicalMask(body, python ? "hash" : "slash");
   return flags
     .filter(({ flag, aliases }) => {
       for (const m of body.matchAll(new RegExp(`(['"\`])${escapeRegExp(flag)}\\1`, "g"))) {
-        if (mask[m.index] === LEX_STRING) return true;
+        // A docstring quoting the flag doesn't read it.
+        if (mask[m.index] === LEX_STRING && !(python && mask[m.index - 1] === LEX_STRING)) return true;
       }
       return aliases.some((alias) => {
         const pattern = alias.split(".").map(escapeRegExp).join("\\s*\\.\\s*");

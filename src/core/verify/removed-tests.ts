@@ -387,7 +387,7 @@ export function declaredTests(text: string, file: string): string[] {
   if (file.endsWith(".cs")) return csTests(text);
   if (file.endsWith(".java")) return javaTests(text);
   if (file.endsWith(".go")) return [...text.matchAll(/\bfunc (Test\w+)\s*\(/g)].map((m) => m[1]);
-  if (file.endsWith(".py")) return [...text.matchAll(/^\s*def (test_\w+)\s*\(/gm)].map((m) => m[1]);
+  if (file.endsWith(".py")) return [...text.matchAll(/^\s*(?:async\s+)?def (test_\w+)\s*\(/gm)].map((m) => m[1]);
   return [];
 }
 

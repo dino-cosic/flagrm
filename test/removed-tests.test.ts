@@ -196,6 +196,11 @@ describe("declaredTests", () => {
     ]);
     expect(declaredTests("it('x', () => {})", "README.md")).toEqual([]);
   });
+
+  it("finds Python coroutine tests", () => {
+    const py = "class TestCart:\n    async def test_quote(self):\n        pass\n\nasync def test_total():\n    pass\n";
+    expect(declaredTests(py, "test_cart.py")).toEqual(["test_quote", "test_total"]);
+  });
 });
 
 describe("declaredTests of Java files", () => {

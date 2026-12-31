@@ -154,3 +154,57 @@ var d = @"Verbatim text"; var e = 'collections'; var f = "application/json"; var
     ]);
   });
 });
+
+describe("tests of deleted text in Python", () => {
+  const code = "shop/banner.py";
+  const tests = "tests/test_banner.py";
+
+  beforeEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "flagrm-deleted-py-")));
+    write("flagrm.config.yaml", "projects:\n  - name: api\n    adapter: generic\n    path: .\n");
+    write(".gitignore", ".flagrm/\n");
+    write(
+      code,
+      [
+        "def title(flag):",
+        '    # "Commented out banner" stays a comment',
+        '    return "Brand new checkout" if flag else "Old checkout page"',
+        "",
+        "def greet(name):",
+        '    return f"Legacy hello {name}"',
+        "",
+      ].join("\n"),
+    );
+    write(
+      tests,
+      [
+        "async def test_title_off():",
+        '    assert title(False) == "Old checkout page"',
+        "",
+        "def test_comment():",
+        '    assert "Commented out banner"',
+        '    assert greet("a") == "Legacy hello {name}"',
+        "",
+      ].join("\n"),
+    );
+    git("init", "-q");
+    git("add", "-A");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "before");
+    const projects = resolveProjects(loadConfig({}, tmp));
+    writeBaseline(tmp, "pm-vfo1", projects, gitState(tmp), undefined, [
+      { name: "pm-vfo1", kind: "literal", source: "discovery" },
+    ]);
+    write(code, 'def title():\n    return "Brand new checkout"\n');
+  });
+
+  it("names the async test that checks deleted text, and takes no comment or f-string for deleted text", async () => {
+    const lines = (await leftovers())?.findings.map((f) => f.message);
+    expect(lines?.[0]).toBe(
+      `\`test_title_off\` checks "Old checkout page", which the removal deleted from ${code}: ` +
+        "likely a test of the OFF path (the flag mock returns false by default); delete it",
+    );
+    expect(lines?.join("\n")).not.toContain("Commented out banner");
+    expect(lines?.join("\n")).not.toContain("Legacy hello");
+  });
+});
