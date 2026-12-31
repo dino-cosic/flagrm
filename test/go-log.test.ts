@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { errorExcerpt, logLines } from "../src/core/logs.js";
 
-// Samples from Go's documented formats (`go doc test2json`, Go 1.24 release notes), not from a real run.
+// Samples follow pkg.go.dev/cmd/test2json, pkg.go.dev/cmd/go and the Go 1.24 release notes, not a real run.
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flagrm-golog-"));
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));

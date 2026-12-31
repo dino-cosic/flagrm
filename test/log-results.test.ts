@@ -122,9 +122,9 @@ describe("parseTestLog", () => {
   });
 });
 
-// Samples written from Go's documentation, not from a real run: the event fields of `go doc test2json`,
-// and the `build-output` / `build-fail` events and `FailedBuild` of the Go 1.24 release notes.
-// Unverified until CI's toolchains job runs real Go.
+// Samples follow pkg.go.dev/cmd/test2json (TestEvent, `attr`, `FailedBuild`), pkg.go.dev/cmd/go and the
+// Go 1.24 release notes, not a real run. The build events are known only from a summary of those
+// pages: unverified until CI's toolchains job runs real Go.
 const event = (Action: string, fields: Record<string, unknown> = {}) =>
   JSON.stringify({ Time: "2026-12-01T10:00:00.1Z", Action, ...fields });
 const out = (Package: string, Output: string, Test?: string) => event("output", { Package, Test, Output });
@@ -222,6 +222,17 @@ describe("parseTestLog with go test -json", () => {
     ];
     const empty = [out(ORDER, `?   \t${ORDER}\t[no test files]\n`), done("skip", ORDER)];
     expect(parse(cached, empty)).toMatchObject({ total: 1, passed: 1, failed: 0, skipped: 0 });
+  });
+
+  it("takes `attr` events and a benchmark's output without a test for no extra results", () => {
+    const r = parse(
+      run(CART, "TestA"),
+      event("attr", { Package: CART, Test: "TestA", Key: "ticket", Value: "1" }),
+      done("pass", CART, "TestA"),
+      out(CART, "BenchmarkPrice-8   \t1000000\t      1000 ns/op\n"),
+      done("pass", CART),
+    );
+    expect(r).toMatchObject({ total: 1, passed: 1, failed: 0, names: [named(CART, "TestA")] });
   });
 
   it("counts each run of -count=2", () => {
