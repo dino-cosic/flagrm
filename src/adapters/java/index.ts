@@ -9,6 +9,7 @@ import { topmost } from "../../core/detect-markers.js";
 import { SOURCE_IGNORE_GLOBS } from "../../core/scan.js";
 import { relativePath } from "../../core/util.js";
 import { discoverJavaFlags } from "./discover.js";
+import { javaFlow } from "./flow.js";
 
 /**
  * Sources, Spring configuration and templates. Build output holds copies of
@@ -102,6 +103,7 @@ export const javaAdapter: Adapter = {
     flag.includes(".")
       ? [...new Set([flag.replace(/-/g, ""), flag.replace(/-/g, "_")])].map((s) => s.replace(/\./g, "_").toUpperCase())
       : [],
+  flow: javaFlow,
   defaultCommands: (ctx) => javaCommands(ctx.root, process.platform),
   unusedDiagnostics: () => ({ skipped: "javac reports no unused code" }),
 };
