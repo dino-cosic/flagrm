@@ -2,7 +2,7 @@
 
 import path from "node:path";
 import type { FlagFlow, FlagRef, ProjectContext } from "../../core/adapter.js";
-import { isTestPath, LEX_CODE } from "../../core/scan.js";
+import { isTestPath, LEX_CODE, LEX_COMMENT } from "../../core/scan.js";
 import { SourceText } from "../../core/source-text.js";
 import { type FlowFile, type FlowLanguage, lexicalFlow } from "../shared/lexical-flow.js";
 import { javaSource } from "./source.js";
@@ -24,6 +24,17 @@ function code(file: FlowFile, from: number, to: number): string {
   let out = "";
   for (let i = from; i < to; i++) out += file.mask[i] === LEX_CODE || file.text[i] === "\n" ? file.text[i] : " ";
   return out;
+}
+
+/** Whether `;` and the closing brace follow `from`, past whitespace and comments. */
+function closesBody(file: FlowFile, from: number): boolean {
+  let expected = ";}";
+  for (let i = from; i < file.text.length && expected; i++) {
+    if (file.mask[i] === LEX_COMMENT || /\s/.test(file.text[i])) continue;
+    if (file.text[i] !== expected[0]) return false;
+    expected = expected.slice(1);
+  }
+  return !expected;
 }
 
 /** The offset after the last `;`, `{` or `}` before `index`. */
@@ -57,7 +68,7 @@ export const javaLanguage: FlowLanguage = {
     const from = statementStart(file, start);
     const brace = from - 1;
     if (file.text[brace] !== "{" || code(file, from, start).trim() !== "return") return undefined;
-    if (!/^\s*;\s*\}/.test(code(file, end, file.text.length))) return undefined;
+    if (!closesBody(file, end)) return undefined;
     const head = statementStart(file, brace);
     const signature = code(file, head, brace);
     const parameters = /\)\s*(?:throws\s+[\w$.\s,]+)?$/.exec(signature);

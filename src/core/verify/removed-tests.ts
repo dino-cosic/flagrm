@@ -341,7 +341,8 @@ function javaTests(text: string): string[] {
   const code = mask.map((c) => (c === LEX_CODE ? 1 : 0));
   let plain = "";
   for (let i = 0; i < text.length; i++) plain += code[i] || text[i] === "\n" ? text[i] : " ";
-  const pkg = /^\s*package\s+([\w.]+)\s*;/m.exec(plain)?.[1];
+  // Not `^\s*`: from every line start it would run over all the blank lines below.
+  const pkg = /^[^\S\n]*package\s+([\w.]+)\s*;/m.exec(plain)?.[1];
   const pairs = bracketPairs(plain, code);
   const out: string[] = [];
   /** One entry per open brace: the type it opens, if any. */

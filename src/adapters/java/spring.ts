@@ -14,6 +14,8 @@ const CONFIG_FILE = /^(?:application|bootstrap)(.*)\.(ya?ml|properties)$/i;
 const SECTION = /^(features?|feature-?flags?|toggles?)$/i;
 const BOOLEAN = /^(?:true|false|on|off|yes|no)$/i;
 const PLACEHOLDER = /^\$\{([^:{}]+)(?::([\s\S]*))?\}$/;
+/** Far more settings than a real file has; aliases of aliases double with every level. */
+const MAX_SETTINGS = 50_000;
 
 /** A `@Value` whose whole string is one placeholder. */
 export interface ValuePlaceholder {
@@ -114,7 +116,8 @@ function properties(text: string): Setting[] {
  * Read as YAML 1.1, as Spring does (`on` is a boolean). A file with errors,
  * such as an unquoted `@project.version@`, keeps what the parser recovered,
  * and its lines are read too: after an error the parser may have swallowed or
- * moved the settings below.
+ * moved the settings below. So are the lines of a file whose aliases expand
+ * too far to walk.
  */
 function yaml(text: string): Setting[] {
   const out: Setting[] = [];
@@ -122,7 +125,9 @@ function yaml(text: string): Setting[] {
   try {
     for (const doc of parseAllDocuments(text, { version: "1.1" }) as Document[]) {
       broken ||= doc.errors.length > 0;
-      walk(doc, doc.contents, [], out, new Set());
+      const budget = { left: MAX_SETTINGS };
+      walk(doc, doc.contents, [], out, new Set(), budget);
+      broken ||= budget.left < 0;
     }
   } catch {
     broken = true;
@@ -130,19 +135,27 @@ function yaml(text: string): Setting[] {
   return broken ? [...out, ...yamlLines(text)] : out;
 }
 
-function walk(doc: Document, node: unknown, keys: string[], out: Setting[], open: Set<unknown>): void {
+function walk(
+  doc: Document,
+  node: unknown,
+  keys: string[],
+  out: Setting[],
+  open: Set<unknown>,
+  budget: { left: number },
+): void {
   const target = isAlias(node) ? node.resolve(doc) : node;
   // `open` holds the maps above this one: an alias to one of them would never end.
   if (!isMap(target) || open.has(target)) return;
   open.add(target);
   for (const { key, value } of target.items) {
+    if (--budget.left < 0) break;
     const name = isScalar(key) ? (typeof key.value === "symbol" ? "<<" : String(key.value)) : undefined;
     if (name === undefined) continue;
     const scalar = isAlias(value) ? value.resolve(doc) : value;
     if (isScalar(scalar)) {
       const index = isScalar(key) ? (key.range?.[0] ?? 0) : 0;
       out.push({ key: [...keys, name].join("."), value: scalar.value, index });
-    } else walk(doc, value, name === "<<" ? keys : [...keys, name], out, open);
+    } else walk(doc, value, name === "<<" ? keys : [...keys, name], out, open, budget);
   }
   open.delete(target);
 }

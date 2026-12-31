@@ -248,6 +248,15 @@ describe("declaredTests of Java files", () => {
     expect(names(text)).toEqual(["shop.CartTest$Off › legacy", "shop.CartTest › total"]);
   });
 
+  // What a large commented-out block leaves once comments are blanked.
+  it("reads past a very long blank block in time", () => {
+    const text = `package shop;\n${"\n".repeat(200_000)}class CartTest {\n  @Test void total() {}\n}\n`;
+    const started = performance.now();
+    expect(names(text.replace("package shop;", ""))).toEqual(["CartTest › total"]);
+    expect(names(text)).toEqual(["shop.CartTest › total"]);
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
   it("has no package without a package line", () => {
     expect(names("class CartTest {\n  @Test void total() {}\n}\n")).toEqual(["CartTest › total"]);
   });

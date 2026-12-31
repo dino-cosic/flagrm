@@ -200,6 +200,15 @@ describe("Spring configuration files", () => {
     expect(flags("application.yml", "v: @project.version@", "features:", "  a: true")).toEqual(["features.a"]);
   });
 
+  // Each level doubles what the aliases stand for: walked in full, this never ends.
+  it("stops expanding aliases, and still reads the file's flags", () => {
+    const levels = Array.from({ length: 21 }, (_, i) => `a${i + 1}: &a${i + 1} {p: *a${i}, q: *a${i}}`);
+    const started = performance.now();
+    const found = flags("application.yml", "a0: &a0 {x: 1}", ...levels, "features:", "  new-checkout: true");
+    expect(found).toEqual(["features.new-checkout"]);
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
   it("doesn't fail on a file it can't read at all", async () => {
     write("application.yml", "\u0000\u0001: [}{ *nope &x *x <<: *x\n");
     write("other/application.yml", "a: &a [*a]\nfeatures:\n  x: *missing\n");
