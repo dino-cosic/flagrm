@@ -22,13 +22,51 @@ const OPTIONS: ts.CompilerOptions = {
   noUnusedLocals: true,
   noUnusedParameters: true,
   experimentalDecorators: true,
+  allowJs: true,
+  checkJs: true,
+  jsx: ts.JsxEmit.Preserve,
   noLib: true,
   noResolve: true,
   types: [],
   target: ts.ScriptTarget.ES2022,
 };
 
-function diagnose(files: Array<{ file: string; text: string }>): UnusedDiagnostic[] {
+/** The names a parameter binds: itself, or the elements of its destructuring pattern. */
+function bindings(name: ts.BindingName): ts.Identifier[] {
+  if (ts.isIdentifier(name)) return [name];
+  return name.elements.flatMap((element) => (ts.isBindingElement(element) ? bindings(element.name) : []));
+}
+
+/**
+ * ESLint's `after-used`: the offsets of `starts` that are about a parameter
+ * nothing is left of, with a used one after it, as in `(req, res) => res.send()`.
+ * One unused name beside a used one in the same pattern is not among them.
+ */
+function beforeUsedParameter(sf: ts.SourceFile, starts: number[]): Set<number> {
+  const out = new Set<number>();
+  const within = (node: ts.Node) => starts.filter((start) => start >= node.getStart(sf) && start < node.end);
+  const unused = (p: ts.ParameterDeclaration) => {
+    const flagged = within(p.name);
+    // One diagnostic for the whole pattern starts where the pattern does.
+    if (flagged.includes(p.name.getStart(sf))) return true;
+    return bindings(p.name).every((id) => id.text.startsWith("_") || within(id).length > 0);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isFunctionLike(node)) {
+      let usedLater = false;
+      for (const p of [...node.parameters].reverse()) {
+        if (!unused(p)) usedLater = true;
+        // A constructor's `private x` is a member, not only a position.
+        else if (usedLater && !ts.getModifiers(p)) for (const start of within(p.name)) out.add(start);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+function diagnose(files: Array<{ file: string; text: string }>, afterUsed: boolean): UnusedDiagnostic[] {
   // Unused-ness is decided per file by the binder, so neither lib files nor the
   // rest of the program are needed; unresolved imports do not matter here.
   // Keyed by the name TypeScript asks for: it turns `\` into `/` (Windows paths).
@@ -54,8 +92,15 @@ function diagnose(files: Array<{ file: string; text: string }>): UnusedDiagnosti
   const out: UnusedDiagnostic[] = [];
   for (const [name, sf] of sources) {
     const file = originals.get(name) ?? name;
-    for (const d of program.getSemanticDiagnostics(sf)) {
-      if (!UNUSED_CODES.has(d.code) || d.start === undefined) continue;
+    const unused = program.getSemanticDiagnostics(sf).filter((d) => UNUSED_CODES.has(d.code));
+    const skipped = afterUsed
+      ? beforeUsedParameter(
+          sf,
+          unused.flatMap((d) => d.start ?? []),
+        )
+      : new Set<number>();
+    for (const d of unused) {
+      if (d.start === undefined || skipped.has(d.start)) continue;
       out.push({
         file,
         line: sf.getLineAndCharacterOfPosition(d.start).line + 1,
@@ -68,21 +113,38 @@ function diagnose(files: Array<{ file: string; text: string }>): UnusedDiagnosti
 }
 
 /** Diagnostics in each file's current text that its baseline text (if any) did not have. */
-export function diagnoseUnusedTs(files: Array<{ file: string; text: string; baseline?: string }>): UnusedDiagnostic[] {
-  const current = diagnose(files);
+export function diagnoseUnusedTs(
+  files: Array<{ file: string; text: string; baseline?: string }>,
+  afterUsed = false,
+): UnusedDiagnostic[] {
+  const current = diagnose(files, afterUsed);
   const before = diagnose(
     files.flatMap(({ file, baseline }) => (baseline === undefined ? [] : [{ file, text: baseline }])),
+    afterUsed,
   );
   return newDiagnostics(current, before);
 }
 
-export function typescriptUnusedDiagnostics(input: UnusedDiagnosticsInput): UnusedDiagnosticsResult {
-  const files = input.changedFiles
-    .filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts"))
-    .map((file) => ({
-      file: path.resolve(file),
-      text: fs.readFileSync(file, "utf8"),
-      baseline: input.baselineText(file),
-    }));
-  return { diagnostics: diagnoseUnusedTs(files), compared: true };
+/** `.ts`, `.js` and their `x`, `m` and `c` forms. */
+const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
+const DECLARATION_FILE = /\.d\.[cm]?ts$/;
+
+/**
+ * `javascript` is the `typescript` adapter: JavaScript and JSX files are
+ * checked too, and unused parameters follow `after-used`. Angular checks `.ts`
+ * files and reports every unused parameter.
+ */
+export function typescriptUnusedDiagnostics(
+  input: UnusedDiagnosticsInput,
+  { javascript = false } = {},
+): UnusedDiagnosticsResult {
+  const checked = javascript
+    ? (file: string) => SOURCE_FILE.test(file) && !DECLARATION_FILE.test(file)
+    : (file: string) => file.endsWith(".ts") && !file.endsWith(".d.ts");
+  const files = input.changedFiles.filter(checked).map((file) => ({
+    file: path.resolve(file),
+    text: fs.readFileSync(file, "utf8"),
+    baseline: input.baselineText(file),
+  }));
+  return { diagnostics: diagnoseUnusedTs(files, javascript), compared: true };
 }

@@ -1,7 +1,9 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { dotnetUnusedDiagnostics, parseDotnetUnused } from "../src/adapters/dotnet/unused.js";
-import { diagnoseUnusedTs } from "../src/adapters/typescript/unused.js";
+import { diagnoseUnusedTs, typescriptUnusedDiagnostics } from "../src/adapters/typescript/unused.js";
 
 describe("diagnoseUnusedTs", () => {
   it("reports unused imports and private members that the baseline version did not have", () => {
@@ -84,5 +86,74 @@ describe("parseDotnetUnused", () => {
         message: "Parameter 'featureService' is unread.",
       },
     ]);
+  });
+});
+
+describe("typescriptUnusedDiagnostics for the typescript adapter", () => {
+  /** The `code line name` of each diagnostic of files that are all new since the baseline. */
+  function diagnose(files: Record<string, string>, options?: { javascript: boolean }, baseline?: string) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flagrm-unused-"));
+    try {
+      const changedFiles = Object.entries(files).map(([rel, text]) => {
+        const file = path.join(dir, rel);
+        fs.writeFileSync(file, text);
+        return file;
+      });
+      const result = typescriptUnusedDiagnostics({ changedFiles, baselineText: () => baseline }, options);
+      return result.diagnostics.map((d) =>
+        `${path.basename(d.file)} ${d.code} ${d.line} ${/'([^']+)'/.exec(d.message)?.[1] ?? ""}`.trim(),
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const js = { javascript: true };
+  const source = 'import { gone } from "./flags";\nexport function run() {\n  const stale = 1;\n}\n';
+
+  it.each(["a.ts", "a.tsx", "a.mts", "a.cts", "a.js", "a.jsx", "a.mjs", "a.cjs"])(
+    "reports an unused import and local in %s",
+    (name) => {
+      expect(diagnose({ [name]: source }, js)).toEqual([`${name} TS6133 1 gone`, `${name} TS6133 3 stale`]);
+    },
+  );
+
+  it("leaves declaration files out", () => {
+    expect(diagnose({ "a.d.ts": source, "b.d.mts": source, "c.d.cts": source }, js)).toEqual([]);
+  });
+
+  it("counts a component used only in JSX and the classic React import as used", () => {
+    const jsx = [
+      'import React from "react";',
+      'import { Banner } from "./banner";',
+      "export const App = () => <div><Banner /></div>;",
+    ].join("\n");
+    expect(diagnose({ "a.jsx": jsx, "b.tsx": jsx, "c.js": jsx }, js)).toEqual([]);
+  });
+
+  it("subtracts what the baseline version already had", () => {
+    expect(diagnose({ "a.jsx": source }, js, source)).toEqual([]);
+  });
+
+  it("leaves out an unused parameter before a used one", () => {
+    const express = 'export const handler = (req, res) => res.send("ok");\n';
+    expect(diagnose({ "a.js": express }, js)).toEqual([]);
+    expect(diagnose({ "a.ts": "export const f = (a: number, b: number, c: number) => b;\n" }, js)).toEqual([
+      "a.ts TS6133 1 c",
+    ]);
+    expect(diagnose({ "a.js": "export function f({ a }, res) {\n  res.end();\n}\n" }, js)).toEqual([]);
+  });
+
+  it("still reports an unused prop destructured beside a used one", () => {
+    const component = "export function Cart({ express, onDone }) {\n  onDone();\n}\n";
+    expect(diagnose({ "a.jsx": component }, js)).toEqual(["a.jsx TS6133 1 express"]);
+  });
+
+  it("reports a trailing unused parameter, also behind a used destructured one", () => {
+    expect(diagnose({ "a.js": "export const f = ({ a }, next) => a;\n" }, js)).toEqual(["a.js TS6133 1 next"]);
+  });
+
+  it("keeps every unused parameter and only .ts files for Angular", () => {
+    const express = 'export const handler = (req, res) => res.send("ok");\n';
+    expect(diagnose({ "a.ts": express, "b.js": express, "c.tsx": express })).toEqual(["a.ts TS6133 1 req"]);
   });
 });
