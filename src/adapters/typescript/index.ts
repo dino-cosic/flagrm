@@ -7,6 +7,7 @@ import { detectTestRunner, testResultsHint } from "../../core/test-runner.js";
 import { typescriptBuildGaps, typescriptCommands } from "./commands.js";
 import { detectTypeScriptProjects } from "./detect.js";
 import { discoverTypeScriptFlags } from "./discover.js";
+import { typescriptFlow } from "./flow.js";
 import { typescriptUnusedDiagnostics } from "./unused.js";
 
 const TYPESCRIPT_GLOBS = [
@@ -39,6 +40,7 @@ export const typescriptAdapter: Adapter = {
     return testResultsHint(runner, fromProject, fromConfig, runner.kind === "jest" || runner.kind === "vitest", root);
   },
   discover: async (ctx) => discoverTypeScriptFlags(ctx),
+  flow: (ctx, flags) => typescriptFlow(ctx, flags, ctx.project.methods),
   defaultCommands: typescriptCommands,
   unusedDiagnostics: (_ctx, input) => typescriptUnusedDiagnostics(input, { javascript: true }),
 };
