@@ -28,6 +28,7 @@ if (ending === "hang") setInterval(() => {}, 1000);
 else if (ending === "signal") process.kill(process.pid, "SIGKILL");
 else if (ending === "137") process.exit(137);
 else if (ending === "setup") { console.log("sh: line 1: e2e-runner: command not found"); process.exit(127); }
+else if (ending.startsWith("missing:")) { for (const c of ending.slice(8).split("+")) console.log("sh: line 1: " + c + ": command not found"); process.exit(1); }
 else process.exit(cases.includes("!") ? 1 : 0);
 `;
 
@@ -108,6 +109,26 @@ describe("a test run with a failure known at the baseline", () => {
     const { status, messages } = await tests();
     expect(status).toBe("fail");
     expect(messages).toContainEqual(expect.stringMatching(/^setup problem: .*e2e-runner/));
+  });
+});
+
+describe("a setup problem the baseline had too", () => {
+  beforeEach(async () => {
+    mode("known!,other missing:e2e-runner+reporter");
+    await baseline();
+  });
+
+  it.each([
+    ["in another order", "reporter+e2e-runner"],
+    ["only in part", "reporter"],
+  ])("leaves the failure known when it shows %s", async (_, commands) => {
+    mode(`known!,other missing:${commands}`);
+    expect((await tests()).status).toBe("warn");
+  });
+
+  it("fails when another problem joins it", async () => {
+    mode("known!,other missing:e2e-runner+linter");
+    expect((await tests()).status).toBe("fail");
   });
 });
 

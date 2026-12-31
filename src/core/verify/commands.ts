@@ -237,6 +237,12 @@ export function compareTests(v: VerifyContext): TestComparison[] {
   return out;
 }
 
+/** Whether a run names a setup problem the baseline's run didn't: several are joined by "; ", in any order. */
+function hasNewSetupProblem(run: CheckRun, before: CheckRun | undefined): boolean {
+  const known = new Set(before?.failure?.message.split("; "));
+  return run.failure?.message.split("; ").some((problem) => !known.has(problem)) ?? false;
+}
+
 /**
  * For a test run that exited non-zero: its failed tests split into the ones
  * that already failed at the baseline and new ones. Undefined when that can't
@@ -248,7 +254,7 @@ function splitBaselineFailures(v: VerifyContext, run: CheckRun): { known: string
   const baseline = v.baseline.checks?.find((c) => c.project === run.project && c.check === "test");
   const before = baseline?.results;
   // The tests such a run never reached would pass unseen.
-  if (run.interrupted || (run.failure && run.failure.message !== baseline?.failure?.message)) return undefined;
+  if (run.interrupted || hasNewSetupProblem(run, baseline)) return undefined;
   if (!before || !run.results?.failed) return undefined;
   // Counts without all their names (a log may not name every failing test) can't be split.
   if (run.results.failedNames.length < run.results.failed || before.failedNames.length < before.failed)
