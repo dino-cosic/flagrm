@@ -48,6 +48,8 @@ export interface FlowLanguage {
    * evaluation. `kind` for one that is read without a call.
    */
   wrapper(file: FlowFile, start: number, end: number): { name: string; line: number; kind?: "property" } | undefined;
+  /** An argument's value without what names it, such as a keyword argument's `key=`. */
+  argument?(argument: string): string;
 }
 
 interface Source extends FlowFile {
@@ -179,7 +181,8 @@ function follow(
     if (close === -1) continue;
     const callStart = receiverStart(f, m.index);
     const receiver = (max: number) => receiverText(f, callStart, m.index, max);
-    const flag = evaluator.flagOf(argumentsOf(f, open, close), receiver);
+    const args = argumentsOf(f, open, close);
+    const flag = evaluator.flagOf(language.argument ? args.map(language.argument) : args, receiver);
     if (!flag) continue;
     const value = wholeValue(f, callStart, close + 1);
     if (!value) continue;

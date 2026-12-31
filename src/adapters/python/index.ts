@@ -11,8 +11,9 @@ import type { DetectedProject } from "../../core/detect.js";
 import { topmost } from "../../core/detect-markers.js";
 import { SOURCE_IGNORE_GLOBS } from "../../core/scan.js";
 import { relativePath } from "../../core/util.js";
-import { discoverGeneric } from "../generic/discover.js";
 import { mypyChecksUntyped, pythonCommands } from "./commands.js";
+import { discoverPythonFlags } from "./discover.js";
+import { pythonFlow } from "./flow.js";
 import { pythonUnusedDiagnostics } from "./unused.js";
 
 const GLOBS = ["**/*.py", "**/*.{html,jinja,jinja2,j2}", "**/*.{json,yaml,yml,toml,ini,cfg}", "**/.env", "**/.env.*"];
@@ -82,7 +83,8 @@ export const pythonAdapter: Adapter = {
   buildGaps,
   resultsHint: (_ctx, { fromProject, fromConfig }) =>
     `add \`--junitxml="${fromProject}/junit.xml"\` to the pytest command and set testResults: ${fromConfig}/junit.xml`,
-  discover: async (ctx) => discoverGeneric(ctx),
+  discover: async (ctx) => discoverPythonFlags(ctx),
+  flow: pythonFlow,
   defaultCommands: (ctx) => {
     const { build, test } = pythonCommands(ctx.root, process.platform);
     const { file, option } = results(ctx.config.root, ctx.root, ctx.name);
