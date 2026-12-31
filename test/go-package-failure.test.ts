@@ -12,12 +12,12 @@ const results = (...lines: string[]) => parseTestLog(lines.join("\n"));
 const broken = () => results(event("start"), event("fail"));
 const test = (name: string, outcome: string) => [event("run", name), event(outcome, name)];
 
-function compare(now: ReturnType<typeof results>, adapter = goAdapter, before = broken()) {
+function compare(now: ReturnType<typeof results>, adapter = goAdapter, before = broken(), interrupted?: string) {
   const run = { project: "shop", check: "test", command: "go test -json ./...", durationMs: 0 };
   const v = {
     root: "/nowhere",
     projects: [{ adapter, ctx: { name: "shop", root: "/nowhere", project: {} } }],
-    runs: [{ ...run, exitCode: now?.failed ? 1 : 0, results: now }],
+    runs: [{ ...run, exitCode: now?.failed ? 1 : 0, results: now, interrupted }],
     baseline: { git: { sha: null }, names: [], checks: [{ ...run, exitCode: 1, results: before }] },
     originalConfigChanges: [],
     configChanges: [],
@@ -78,5 +78,18 @@ describe("a package that failed as a whole at the baseline", () => {
     const other = JSON.stringify({ Action: "pass", Package: "example.com/shop/cart", Test: "TestB" });
     const c = compare(now ?? results(other));
     expect(c.unexplained).toEqual([PKG]);
+  });
+});
+
+describe("a go test -json run that is cut off", () => {
+  const known = () => results(event("start"), ...test("TestKnown", "fail"), event("fail"));
+
+  it.each([
+    ["by the timeout", "timed out after 1s", [...test("TestKnown", "fail"), event("run", "TestSlow")]],
+    ["by the timeout, with only the known failure seen", "timed out after 1s", test("TestKnown", "fail")],
+    ["without flagrm noticing", undefined, [...test("TestKnown", "fail"), event("run", "TestSlow")]],
+  ])("fails %s, beside a known failure", (_how, interrupted, lines) => {
+    const c = compare(results(event("start"), ...lines), goAdapter, known(), interrupted);
+    expect(c.check().status).toBe("fail");
   });
 });
