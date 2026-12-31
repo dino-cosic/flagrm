@@ -400,9 +400,14 @@ function changedTestFiles(v: VerifyContext, root: string): string[] {
     .filter((file) => isTestPath(path.relative(root, file)) && fs.existsSync(file));
 }
 
-/** Code, and `*.spec.*`/`*.test.*` files whatever they are written in: what a test command can run. */
-const RUNNABLE =
-  /\.(?:spec|test)\.[^./\\]+$|\.(?:[cm]?[jt]sx?|vue|svelte|cs|razor|fsx?|vb|go|py|rb|java|kts?|scala|rs|php|swift|dart|exs?|cc?|cpp|hpp|h)$/;
+const SPEC_FILE = /\.(?:spec|test)\.[^./\\]+$/;
+
+/**
+ * Data, configuration, markup, documents, snapshots, images and dotfiles:
+ * nothing a test command runs. Anything else may be a test, in whatever language.
+ */
+const NOT_CODE =
+  /(?:^|[/\\])\.[^/\\]*$|\.(?:json[c5]?|ya?ml|toml|ini|cfg|conf|config|properties|env|xml|xsd|xslt?|html?|s?css|sass|less|mdx?|markdown|txt|rst|adoc|csv|tsv|dat|snap|golden|approved|har|log|lock|resx|settings|csproj|fsproj|vbproj|sln|slnx|props|targets|graphql|jinja2?|j2|tmpl|png|jpe?g|gif|svg|webp|ico|bmp|pdf|zip|gz|jar|bin|wasm|parquet|xlsx|docx|pem|crt|key|cer|pfx)$/i;
 
 /** Go and Python tests are recognizably declared; a file there without one (`conftest.py`) only helps others. */
 const TEST_DECLARATION: Record<string, RegExp> = {
@@ -412,7 +417,7 @@ const TEST_DECLARATION: Record<string, RegExp> = {
 
 /** Whether "none of its tests ran" can be said about a changed file in a test folder. */
 function declaresTests(file: string): boolean {
-  if (!RUNNABLE.test(file)) return false;
+  if (!SPEC_FILE.test(file) && NOT_CODE.test(file)) return false;
   const declaration = TEST_DECLARATION[path.extname(file)];
   return !declaration || declaration.test(fs.readFileSync(file, "utf8"));
 }

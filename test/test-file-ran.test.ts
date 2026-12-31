@@ -102,6 +102,30 @@ describe("the warning that none of a file's tests ran", () => {
     expect(warned("cart/suite_test.go", "package cart\n\nfunc (s *Suite) TestPrice() {}\n")).toBe(true);
   });
 
+  // Only what is known not to be code is left out, so an unknown language keeps the warning.
+  it("is given for a test in a language it doesn't know", () => {
+    expect(warned("test/CartSpec.groovy", 'class CartSpec extends Specification {\n  def "prices"() {}\n}\n')).toBe(
+      true,
+    );
+    expect(warned("tests/Cart.Tests.ps1", 'Describe "Cart" { It "prices" {} }\n')).toBe(true);
+    expect(warned("test/run_tests", "#!/bin/sh\n")).toBe(true);
+  });
+
+  it("isn't given for data, documents, snapshots or images", () => {
+    for (const rel of [
+      "test/__snapshots__/cart.test.ts.snap",
+      "src/test/resources/application-test.properties",
+      "test/appsettings.json",
+      "test/README.md",
+      "test/logo.png",
+      "test/.env.test",
+      "test/.gitkeep",
+      "test/Cart.Test/Cart.Test.csproj",
+    ]) {
+      expect(warned(rel, "x\n"), rel).toBe(false);
+    }
+  });
+
   it("stays as it was for C# and spec files without tests", () => {
     expect(warned("test/Helpers.cs", "class Helpers {}\n")).toBe(true);
     expect(warned("src/cart.spec.ts", "export const cart = 1;\n")).toBe(true);

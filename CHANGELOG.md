@@ -23,7 +23,8 @@ contain breaking changes.
   the shorter module path pytest writes when its root directory is below the
   project, unless two test files end with it.
 - The warning that none of a changed file's tests ran is no longer given for
-  files that aren't code, or for Go and Python files that declare no test
+  data, configuration, documents, snapshots or images, or for Go and Python
+  files that declare no test
   (`conftest.py`).
 
 ## [1.1.1] - 2026-11-22
