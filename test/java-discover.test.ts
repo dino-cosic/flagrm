@@ -209,6 +209,33 @@ describe("Spring configuration files", () => {
     expect(performance.now() - started).toBeLessThan(5000);
   });
 
+  // Past either limit the lines are read, and a flow map on one of them still counts.
+  const many = Array.from({ length: 12_000 }, (_, i) => `k${i}: 1`);
+  const long = Array.from({ length: 2_000 }, () => `# ${"x".repeat(1_000)}`);
+  it.each([
+    ["more settings than are walked", many],
+    ["more characters than are parsed", long],
+  ])("reads a one-line flow map in a file with %s", (_name, before) => {
+    const found = configured(
+      "application.yml",
+      ...before,
+      `features: {new-checkout: true, "dark-mode": 'off', title: Shop, port: \${PORT:1}}`,
+      "my: {toggles: {a: on}, b: true} # {features: {c: true}}",
+    );
+    expect(found.map(([flag, state]) => [flag, state])).toEqual([
+      ["features.new-checkout", "on"],
+      ["features.dark-mode", "off"],
+      ["my.toggles.a", "on"],
+    ]);
+  });
+
+  it("parses a file of a few hundred kilobytes whole", () => {
+    const comments = Array.from({ length: 300 }, () => `# ${"x".repeat(1_000)}`);
+    expect(flags("application.yml", ...comments, "features: {", "  new-checkout: true }")).toEqual([
+      "features.new-checkout",
+    ]);
+  });
+
   it("doesn't fail on a file it can't read at all", async () => {
     write("application.yml", "\u0000\u0001: [}{ *nope &x *x <<: *x\n");
     write("other/application.yml", "a: &a [*a]\nfeatures:\n  x: *missing\n");

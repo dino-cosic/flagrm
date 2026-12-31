@@ -17,7 +17,9 @@ const PLACEHOLDER = /^\$\{([^:{}]+)(?::([\s\S]*))?\}$/;
 /** Far more settings than a real file has; aliases of aliases double with every level. */
 const MAX_SETTINGS = 10_000;
 /** No Spring file is this long, and the parser takes seconds on a broken one: its lines alone are read. */
-const MAX_PARSED = 200_000;
+const MAX_PARSED = 2_000_000;
+/** How deep a one-line flow map is followed. */
+const MAX_FLOW_DEPTH = 20;
 
 /** How far past an annotation its field or parameter is looked for. */
 const DECLARATION_WITHIN = 500;
@@ -168,7 +170,33 @@ function walk(
   open.delete(target);
 }
 
-/** `key: value` lines under their less indented keys. */
+/** The entries of `{a: true, b: {c: off}}`, a flow map written on one line, under `keys`. */
+function flowEntries(text: string, keys: string[], index: number, out: Setting[]): void {
+  const outer: string[][] = [];
+  let prefix = keys;
+  let key: string | undefined;
+  let value: string | undefined;
+  const flush = () => {
+    if (key !== undefined && value !== undefined) out.push({ key: [...prefix, key].join("."), value, index });
+    key = value = undefined;
+  };
+  for (const [token] of text.matchAll(/"[^"]*"|'[^']*'|\$\{[^{}]*\}|[{},]|:(?!\S)|(?:[^{},:"'\s]|:(?=\S))+/g)) {
+    if (token === "{") {
+      if (outer.length === MAX_FLOW_DEPTH) return;
+      outer.push(prefix);
+      if (key !== undefined) prefix = [...prefix, key];
+      key = value = undefined;
+    } else if (token === "}" || token === ",") {
+      flush();
+      if (token === "}") prefix = outer.pop() ?? keys;
+    } else if (token === ":") {
+      key = value;
+      value = undefined;
+    } else value = token.replace(/^(["'])(.*)\1$/, "$2");
+  }
+}
+
+/** `key: value` lines under their less indented keys, and one-line flow maps. */
 function yamlLines(text: string): Setting[] {
   const out: Setting[] = [];
   const parents: Array<{ indent: number; key: string }> = [];
@@ -185,7 +213,9 @@ function yamlLines(text: string): Setting[] {
       .replace(/(^|\s)#.*$/, "")
       .trim()
       .replace(/^(["'])(.*)\1$/, "$2");
-    if (value) out.push({ key: [...parents.map((p) => p.key), key].join("."), value, index: at });
+    const path = [...parents.map((p) => p.key), key];
+    if (value.startsWith("{")) flowEntries(value, path, at, out);
+    else if (value) out.push({ key: path.join("."), value, index: at });
     else parents.push({ indent: indent.length, key });
   }
   return out;

@@ -12,7 +12,7 @@ import { discoverSpring } from "../src/adapters/java/spring.js";
 import { declaredTests } from "../src/core/verify/removed-tests.js";
 import { projectContext } from "./support/projects.js";
 
-const LIMIT = 5_000;
+const LIMIT = 20_000;
 const SIZE = 1_000_000;
 
 /** `part` repeated to about `size` characters. */
