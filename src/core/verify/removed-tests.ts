@@ -331,7 +331,8 @@ const JAVA_TEST = /^(?:Test|ParameterizedTest|RepeatedTest)$/;
  * An annotation's name, a type declaration's name, a brace or semicolon, or a
  * name before `(`. `Cart.class` declares nothing.
  */
-const JAVA_TOKEN = /@\s*(?:[\w$]+\s*\.\s*)*([\w$]+)|(?<![\w$.])(?:class|record|interface|enum)\s+([\w$]+)|[{};]|(?<![\w$])([\w$]+)\s*\(/g;
+const JAVA_TOKEN =
+  /@\s*(?:[\w$]+\s*\.\s*)*([\w$]+)|(?<![\w$.])(?:class|record|interface|enum)\s+([\w$]+)|[{};]|(?<![\w$])([\w$]+)\s*\(/g;
 
 /** Test methods as JUnit XML names them: `package.Class$Nested › method`. */
 function javaTests(text: string): string[] {

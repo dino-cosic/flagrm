@@ -95,21 +95,24 @@ describe("the warning that none of a file's tests ran", () => {
   });
 
   it("isn't given for Java test configuration or helpers without tests", () => {
-    expect(warned("src/test/java/shop/TestConfig.java", "package shop;\n\n@TestConfiguration\nclass TestConfig {}\n")).toBe(
-      false,
-    );
-    expect(warned("src/test/java/shop/AbstractCartTest.java", "package shop;\n\nabstract class AbstractCartTest {}\n")).toBe(
-      false,
-    );
+    expect(
+      warned("src/test/java/shop/TestConfig.java", "package shop;\n\n@TestConfiguration\nclass TestConfig {}\n"),
+    ).toBe(false);
+    expect(
+      warned("src/test/java/shop/AbstractCartTest.java", "package shop;\n\nabstract class AbstractCartTest {}\n"),
+    ).toBe(false);
   });
 
   it("is given for a Java file that declares or inherits tests", () => {
-    expect(warned("src/test/java/shop/CartTest.java", "package shop;\nclass CartTest {\n  @Test\n  void total() {}\n}\n")).toBe(
-      true,
-    );
-    expect(warned("src/test/java/shop/OldTest.java", "public class OldTest extends TestCase {\n  public void testTotal() {}\n}\n")).toBe(
-      true,
-    );
+    expect(
+      warned("src/test/java/shop/CartTest.java", "package shop;\nclass CartTest {\n  @Test\n  void total() {}\n}\n"),
+    ).toBe(true);
+    expect(
+      warned(
+        "src/test/java/shop/OldTest.java",
+        "public class OldTest extends TestCase {\n  public void testTotal() {}\n}\n",
+      ),
+    ).toBe(true);
     expect(warned("src/test/java/shop/SumTest.java", "class SumTest extends AbstractCartTest {}\n")).toBe(true);
   });
 
