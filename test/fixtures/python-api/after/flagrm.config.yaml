@@ -1,0 +1,6 @@
+# flagrm configuration for the python-api fixture. Paths are relative to this
+# file. No `build` or `test`: the Python defaults run mypy and pytest.
+projects:
+  - name: api
+    adapter: python
+    path: .

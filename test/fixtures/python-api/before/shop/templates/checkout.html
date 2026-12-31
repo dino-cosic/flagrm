@@ -1,0 +1,6 @@
+<h1>Checkout</h1>
+{% if flags["new-checkout"] %}
+  <button>Pay now</button>
+{% else %}
+  <a href="/legacy-checkout">Continue</a>
+{% endif %}
