@@ -198,6 +198,61 @@ describe("declaredTests", () => {
   });
 });
 
+describe("declaredTests of Java files", () => {
+  const file = "src/test/java/shop/CartTest.java";
+  const names = (text: string) => declaredTests(text, file);
+
+  it("names each test method by package, class and method, as result files do", () => {
+    const text = [
+      "package shop;",
+      "",
+      "import org.junit.jupiter.api.Test;",
+      "",
+      "class CartTest {",
+      '  private final String brace = "{";',
+      "  @BeforeEach void setUp() {}",
+      "  @Test",
+      "  void placesOrder() {}",
+      '  @Test @DisplayName("says (hi)") public void greets() throws Exception {}',
+      "  @ParameterizedTest",
+      "  @ValueSource(booleans = {true, false})",
+      "  void price(boolean on) {}",
+      "  @RepeatedTest(3)",
+      "  @Timeout(value = 2, unit = TimeUnit.SECONDS)",
+      "  <T> List<T> retries() {}",
+      "  @org.junit.jupiter.api.Test",
+      "  void qualified() {}",
+      "  void helper() {}",
+      "  // @Test void commented() {}",
+      '  String text = "@Test void quoted() {}";',
+      "}",
+    ].join("\n");
+    expect(names(text)).toEqual(
+      ["placesOrder", "greets", "price", "retries", "qualified"].map((m) => `shop.CartTest › ${m}`),
+    );
+  });
+
+  it("joins nested classes with a dollar sign", () => {
+    const text = [
+      "package shop;",
+      "class CartTest {",
+      "  @Nested",
+      "  class Off {",
+      "    @Test",
+      "    void legacy() {}",
+      "  }",
+      "  @Test",
+      "  void total() { var type = Cart.class; }",
+      "}",
+    ].join("\n");
+    expect(names(text)).toEqual(["shop.CartTest$Off › legacy", "shop.CartTest › total"]);
+  });
+
+  it("has no package without a package line", () => {
+    expect(names("class CartTest {\n  @Test void total() {}\n}\n")).toEqual(["CartTest › total"]);
+  });
+});
+
 describe("declaredTestDiff", () => {
   it("flags data rows and .each cases, which logs count one by one", () => {
     git("init", "-q");
@@ -581,6 +636,13 @@ describe("tests matched by their declaration", () => {
         sources('{"a,b", "c,d"}', '{"ON", "OFF"}', "@NullSource"),
       );
       expect(result).toMatchObject(deleted(removed));
+    });
+
+    it("counts one deleted test under Surefire's and Gradle's spelling", () => {
+      for (const spelling of [name("placesOrder"), name("placesOrder()")]) {
+        expect(run(java(""), [spelling], java(places))).toMatchObject(deleted([spelling]));
+        fs.rmSync(path.join(tmp, ".git"), { recursive: true, force: true });
+      }
     });
 
     it("finds a nested class's method, and only in the file declaring package and class", () => {
