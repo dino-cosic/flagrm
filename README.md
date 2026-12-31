@@ -116,8 +116,8 @@ flowchart LR
 1. **`flagrm init`** asks which AI coding tools to set up (Claude Code,
    GitHub Copilot, Codex), with the ones the repository already uses
    pre-selected. It writes `flagrm.config.yaml` for the Angular, .NET,
-   React, Node and Java projects and Go modules it finds, adds `.flagrm/` to
-   `.gitignore`, and installs each tool's files:
+   React, Node, Java and Python projects and Go modules it finds, adds
+   `.flagrm/` to `.gitignore`, and installs each tool's files:
 
    | Tool | Files |
    |---|---|
@@ -524,7 +524,8 @@ Known limits:
 - Without a type checker there is no build check: a call to deleted code only
   fails if a test runs it. mypy also skips functions without annotations unless
   `check_untyped_defs` or `strict` is set, and `doctor` says so.
-- A flag passed on as a parameter is not followed.
+- A flag passed on as a parameter is not followed, nor is one read more than
+  500 characters into its statement.
 - Django's own test runner needs a `test` command of your own.
 
 ### LaunchDarkly
