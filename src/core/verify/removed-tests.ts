@@ -324,6 +324,7 @@ function csTests(text: string): string[] {
   });
 }
 
+/** How deep a Java class can be nested for its tests to be read. */
 const MAX_NESTED = 20;
 
 /** JUnit annotations that make a method a test. */
@@ -338,9 +339,8 @@ const JAVA_TOKEN =
 
 /** Test methods as JUnit XML names them: `package.Class$Nested › method`. */
 function javaTests(text: string): string[] {
-  const mask = computeLexicalMask(text, "slash");
   // Comments and literals blanked: nothing in them declares anything or opens a block.
-  const code = mask.map((c) => (c === LEX_CODE ? 1 : 0));
+  const code = computeCodeMask(text);
   let plain = "";
   for (let i = 0; i < text.length; i++) plain += code[i] || text[i] === "\n" ? text[i] : " ";
   // Not `^\s*`: from every line start it would run over all the blank lines below.
