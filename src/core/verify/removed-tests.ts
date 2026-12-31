@@ -12,6 +12,7 @@ import { flagWords, words } from "../flag-words.js";
 import { fileAt } from "../git.js";
 import { computeCodeMask, escapeRegExp, isTestPath } from "../scan.js";
 import type { RecordedName } from "../types.js";
+import { removedDeclaration, type TestLocation } from "./test-declarations.js";
 import { JUNIT_SEPARATOR, testKey } from "./test-results.js";
 
 export interface RemovedTests {
@@ -27,6 +28,8 @@ export interface RemovedTests {
 export interface RemovedTestsContext {
   /** Config root; `changedFiles` are relative to it. */
   root: string;
+  /** The directory the project's test command runs in; `root` when absent. */
+  projectRoot?: string;
   /** Baseline commit, to read changed test files as they were. */
   sha?: string | null;
   changedFiles?: string[];
@@ -49,10 +52,11 @@ export function classifyRemovedTests(
   const out: RemovedTests = { deleted: [], renamed: [], excludedByConfig: [], unexplained: [] };
   const renamedTo = matchRenames(removed, added, flagWords(ctx.names));
   const stillRuns = new Set(afterNames.map(testKey));
+  const location = { root: ctx.root, projectRoot: ctx.projectRoot ?? ctx.root };
   for (const name of removed) {
     const to = renamedTo.get(testKey(name));
     if (to) out.renamed.push({ from: name, to });
-    else if (isDeleted(name, stillRuns.has(testKey(name)), files)) out.deleted.push(name);
+    else if (isDeleted(name, stillRuns.has(testKey(name)), files, location)) out.deleted.push(name);
     else if (ctx.testConfigChanged) out.excludedByConfig.push(name);
     else out.unexplained.push(name);
   }
@@ -137,10 +141,12 @@ function changedTestFiles(ctx: RemovedTestsContext, includeNew = false): Changed
 
 /**
  * Whether a changed test file had this test at the baseline and the edit
- * removed it: the method or title is gone, or (a data row whose test still
- * runs) the file still has it but with fewer rows.
+ * removed it. Go, Java and Python tests are read from their declaration.
+ * Otherwise the method or title is gone, or (a data row whose test still
+ * runs) the file still has it but with fewer rows, or it is no longer
+ * declared under the name the results join from several titles.
  */
-function isDeleted(name: string, keyStillRuns: boolean, files: ChangedTestFile[]): boolean {
+function isDeleted(name: string, keyStillRuns: boolean, files: ChangedTestFile[], location: TestLocation): boolean {
   const { owner, own } = split(testKey(name));
   const ownerName = owner.split(/[.+/\\ ]/).pop() ?? "";
   const junit = name.includes(JUNIT_SEPARATOR);
@@ -148,13 +154,31 @@ function isDeleted(name: string, keyStillRuns: boolean, files: ChangedTestFile[]
     junit
       ? text.includes(own)
       : new RegExp(`\\b${escapeRegExp(own)}\\b`).test(text) && (!ownerName || text.includes(ownerName));
-  return files.some(
-    (f) =>
+  return files.some((f) => {
+    if (/\.(?:go|py|java)$/.test(f.rel)) return removedDeclaration(owner, own, f, location);
+    const textRemoved =
       has(f.before) &&
       (f.now === undefined ||
         !has(f.now) ||
-        (keyStillRuns && dataRows(f.now, own, junit) < dataRows(f.before, own, junit))),
-  );
+        (keyStillRuns && dataRows(f.now, own, junit) < dataRows(f.before, own, junit)));
+    return textRemoved || (junit && /\.[cm]?[jt]sx?$/.test(f.rel) && jsDeclarationRemoved(name, f));
+  });
+}
+
+/**
+ * Whether a JavaScript test is declared fewer times now. Result names join
+ * the `describe` titles with Vitest's ` > ` or Jest's ` › `, and may lead
+ * with the file's path.
+ */
+function jsDeclarationRemoved(name: string, file: ChangedTestFile): boolean {
+  const titles = name.split(/ [>›] /);
+  if (/\.[cm]?[jt]sx?$/.test(titles[0])) {
+    if (file.rel !== titles[0] && !file.rel.endsWith(`/${titles[0]}`)) return false;
+    titles.shift();
+  }
+  const wanted = titles.join(JUNIT_SEPARATOR);
+  const declared = (text: string) => jsTests(text).filter((t) => t === wanted).length;
+  return declared(file.now ?? "") < declared(file.before);
 }
 
 /** xUnit (`InlineData`, `[Bit]AutoData(...)` with values), NUnit and MSTest attributes that each add a data row. */

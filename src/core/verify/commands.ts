@@ -192,6 +192,7 @@ export function compareTests(v: VerifyContext): TestComparison[] {
     const projectRoot = v.projects.find(({ ctx }) => ctx.name === run.project)?.ctx.root;
     const removedCtx = {
       root: v.root,
+      projectRoot,
       sha: v.baseline.git.sha,
       changedFiles: projectRoot
         ? (v.changedFiles ?? []).filter((rel) => !path.relative(projectRoot, path.join(v.root, rel)).startsWith(".."))
