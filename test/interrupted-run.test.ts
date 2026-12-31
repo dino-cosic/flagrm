@@ -28,7 +28,8 @@ if (ending === "hang") setInterval(() => {}, 1000);
 else if (ending === "signal") process.kill(process.pid, "SIGKILL");
 else if (ending === "137") process.exit(137);
 else if (ending === "setup") { console.log("sh: line 1: e2e-runner: command not found"); process.exit(127); }
-else if (ending.startsWith("missing:")) { for (const c of ending.slice(8).split("+")) console.log("sh: line 1: " + c + ": command not found"); process.exit(1); }
+else if (ending.startsWith("missing:")) { const [, names, code] = ending.split(":"); for (const c of names.split("+")) console.log("sh: line 1: " + c + ": command not found"); process.exit(Number(code ?? 1)); }
+else if (ending === "docker") { console.log("Cannot connect to the Docker daemon"); process.exit(1); }
 else process.exit(cases.includes("!") ? 1 : 0);
 `;
 
@@ -112,23 +113,45 @@ describe("a test run with a failure known at the baseline", () => {
   });
 });
 
-describe("a setup problem the baseline had too", () => {
-  beforeEach(async () => {
-    mode("known!,other missing:e2e-runner+reporter");
+describe("a setup problem in the log of a run with only known failures", () => {
+  const baselineShows = async (ending: string) => {
+    mode(`known!,other ${ending}`);
     await baseline();
-  });
+  };
+  const verifyShows = async (ending: string) => {
+    mode(`known!,other ${ending}`);
+    const { status, messages } = await tests();
+    return { status, news: messages.filter((m) => m.startsWith("new setup problem")) };
+  };
 
   it.each([
-    ["in another order", "reporter+e2e-runner"],
-    ["only in part", "reporter"],
-  ])("leaves the failure known when it shows %s", async (_, commands) => {
-    mode(`known!,other missing:${commands}`);
-    expect((await tests()).status).toBe("warn");
+    ["the same lines in another order", "missing:e2e-runner+reporter", "missing:reporter+e2e-runner"],
+    ["one line of two, the removal having deleted a test", "missing:e2e-runner+reporter", "missing:reporter"],
+  ])("says nothing new about %s", async (_, before, now) => {
+    await baselineShows(before);
+    expect(await verifyShows(now)).toEqual({ status: "warn", news: [] });
   });
 
-  it("fails when another problem joins it", async () => {
-    mode("known!,other missing:e2e-runner+linter");
-    expect((await tests()).status).toBe("fail");
+  // A line in a log is no proof that tests were skipped: warn, and leave the known failure known.
+  it.each([
+    ["a name that varies from run to run", "missing:tool-a81f", "missing:tool-9c02", "tool-9c02"],
+    ["a Docker message the known failure now prints", "exit", "docker", "Docker is not running"],
+    ["a command that a test now logs as not found", "exit", "missing:x", "`x` is not installed"],
+  ])("only warns about %s", async (_, before, now, named) => {
+    await baselineShows(before);
+    const { status, news } = await verifyShows(now);
+    expect(status).toBe("warn");
+    expect(news).toEqual([expect.stringContaining(named)]);
+  });
+
+  it.each([126, 127])("fails when the shell couldn't run the command (%i)", async (code) => {
+    await baselineShows("exit");
+    expect((await verifyShows(`missing:e2e-runner:${code}`)).status).toBe("fail");
+  });
+
+  it("keeps the failure known when the baseline ended with that code too", async () => {
+    await baselineShows("missing:e2e-runner:127");
+    expect(await verifyShows("missing:e2e-runner:127")).toEqual({ status: "warn", news: [] });
   });
 });
 

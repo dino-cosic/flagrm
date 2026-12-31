@@ -181,8 +181,9 @@ compiler cannot see: config files, templates, comments and wrappers.
 - **`tests`**: tests that already failed at the baseline are known failures and
   only warn; without `testResults` they are read from the test log (Karma,
   Jest, Vitest, `dotnet test`), and count as known only when the log names
-  every failing test. A run that timed out, was killed or hit a new setup
-  problem always fails. A test that no longer runs though the diff neither
+  every failing test. A run that timed out or was killed always fails, as does
+  a command the shell couldn't run (exit 126 or 127) that it ran at the
+  baseline; another new setup problem warns. A test that no longer runs though the diff neither
   deletes nor renames it and the test config is unchanged, and a changed test
   file none of whose tests ran, are warnings for the agent to account for.
   Without `testResults`, deleted and renamed tests come from the changed test

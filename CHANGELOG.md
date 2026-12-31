@@ -10,10 +10,11 @@ contain breaking changes.
 
 ### Fixed
 
-- A test run that hits `timeout`, is killed by a signal, or hits a setup problem
-  the baseline didn't have now fails `tests`. It passed with a warning when every
-  failure it had recorded was known at the baseline, though other tests may never
-  have run.
+- A test run that hits `timeout` or is killed by a signal, or whose command the
+  shell can no longer run (exit 126 or 127), now fails `tests`. It passed with a
+  warning when every failure it had recorded was known at the baseline, though
+  other tests may never have run. Another setup problem the baseline didn't have
+  now adds a warning that names it.
 - `verify` no longer warns that a results file of the default Jest or Vitest
   test command, under `.flagrm/test-results/`, changed since the baseline.
 - `verify` lists a deleted test under `deleted` also when its name in the

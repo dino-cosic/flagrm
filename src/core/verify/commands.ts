@@ -237,24 +237,34 @@ export function compareTests(v: VerifyContext): TestComparison[] {
   return out;
 }
 
-/** Whether a run names a setup problem the baseline's run didn't: several are joined by "; ", in any order. */
-function hasNewSetupProblem(run: CheckRun, before: CheckRun | undefined): boolean {
-  const known = new Set(before?.failure?.message.split("; "));
-  return run.failure?.message.split("; ").some((problem) => !known.has(problem)) ?? false;
+const baselineTestRun = (v: VerifyContext, run: CheckRun) =>
+  v.baseline.checks?.find((c) => c.project === run.project && c.check === "test");
+
+/** The setup problems a run names that the baseline's run didn't, whatever their order. */
+function newSetupProblems(run: CheckRun, before: CheckRun | undefined): string[] {
+  // Problems are joined by "; ", which the missing-SDK one also holds, before what is installed.
+  const problems = (r: CheckRun | undefined) => r?.failure?.message.split(/; (?!installed: )/) ?? [];
+  const known = new Set(problems(before));
+  return problems(run).filter((problem) => !known.has(problem));
 }
+
+/** Exit codes a shell gives when it can't run a command: not executable, not found. */
+const NOT_RUN = new Set([126, 127]);
 
 /**
  * For a test run that exited non-zero: its failed tests split into the ones
  * that already failed at the baseline and new ones. Undefined when that can't
- * be told (the run was cut short or hit a setup problem the baseline didn't,
- * no results now or at the baseline, from different sources, or none of them
- * failed, so the command broke some other way): the run then fails.
+ * be told (the run was cut short, the shell couldn't run the command though it
+ * could at the baseline, no results now or at the baseline, from different
+ * sources, or none of them failed, so the command broke some other way): the
+ * run then fails. A setup problem read from the log doesn't by itself: it is
+ * no proof that tests were skipped.
  */
 function splitBaselineFailures(v: VerifyContext, run: CheckRun): { known: string[]; new: string[] } | undefined {
-  const baseline = v.baseline.checks?.find((c) => c.project === run.project && c.check === "test");
+  const baseline = baselineTestRun(v, run);
   const before = baseline?.results;
   // The tests such a run never reached would pass unseen.
-  if (run.interrupted || hasNewSetupProblem(run, baseline)) return undefined;
+  if (run.interrupted || (NOT_RUN.has(run.exitCode) && baseline?.exitCode !== run.exitCode)) return undefined;
   if (!before || !run.results?.failed) return undefined;
   // Counts without all their names (a log may not name every failing test) can't be split.
   if (run.results.failedNames.length < run.results.failed || before.failedNames.length < before.failed)
@@ -328,6 +338,14 @@ export function testsCheck(v: VerifyContext, comparisons: TestComparison[]): Che
       known += failures?.known.length ?? 0;
       findings.push(...failedTestFindings(run, failures, v.baseline.acceptedFailures));
       if (run.failure) findings.push(setupFinding(run));
+      const problems = failures && newSetupProblems(run, baselineTestRun(v, run));
+      if (problems?.length) {
+        findings.push({
+          severity: "warn",
+          message: `new setup problem since the baseline, so some tests may not have run: ${problems.join("; ")}`,
+          project: run.project,
+        });
+      }
     }
     const entry = v.projects.find(({ ctx }) => ctx.name === run.project);
     const ctx = entry?.ctx;
