@@ -1,6 +1,7 @@
 import { angularAdapter } from "../adapters/angular/index.js";
 import { dotnetAdapter } from "../adapters/dotnet/index.js";
 import { genericAdapter } from "../adapters/generic/index.js";
+import { goAdapter } from "../adapters/go/index.js";
 import type { Adapter, ProjectContext, Workspace } from "./adapter.js";
 import type { AdapterId, ProjectConfig, ToolConfig } from "./config.js";
 import { cachedTextReader, type ReadText } from "./file-text.js";
@@ -9,6 +10,7 @@ import { listProjectFiles } from "./scan.js";
 const ADAPTERS: Record<AdapterId, Adapter> = {
   angular: angularAdapter,
   dotnet: dotnetAdapter,
+  go: goAdapter,
   generic: genericAdapter,
 };
 
