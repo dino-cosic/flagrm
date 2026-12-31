@@ -83,5 +83,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      # For the TypeScript toolchain test only: Jest is not a dependency of flagrm.
+      - name: Install Jest
+        run: npm install --no-save jest@29
+
       - name: Test
         run: npx vitest run test/toolchains --passWithNoTests

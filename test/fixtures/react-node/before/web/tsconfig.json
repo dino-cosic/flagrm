@@ -5,6 +5,7 @@
     "moduleResolution": "bundler",
     "jsx": "preserve",
     "strict": true,
+    "skipLibCheck": true,
     "noEmit": true
   },
   "include": ["src"]
