@@ -3,7 +3,8 @@
  * the test's declaration. Result names such as `TestPrice/off` or
  * `test_price[False]` never occur in the code, so they are read against the
  * declaration, in a file that belongs to the test: otherwise an unrelated
- * deletion could excuse a lost test.
+ * deletion could excuse a lost test. When the declaration can't be read with
+ * certainty, the test stays unexplained.
  */
 
 import fs from "node:fs";
@@ -30,16 +31,8 @@ export interface TestLocation {
   changed: ChangedTestFile[];
 }
 
-/** A test as one declaration holds it: whether it is there, and how many rows of it the declaration lists. */
-interface Declared {
-  /** Undefined when the rows live elsewhere and can't be counted. */
-  rows?: number;
-}
-
-/** The declarations a result name can stand for, read from one version of a file. */
-type Lookup = (code: Code) => Map<string, Declared>;
-
 interface Code {
+  /** With `\n` line ends and the comments blanked, so that no comment changes what is read. */
   text: string;
   /** LEX_* classes. */
   mask: Uint8Array;
@@ -47,11 +40,8 @@ interface Code {
   code: Uint8Array;
 }
 
-interface Query {
-  find: Lookup;
-  /** Whether the name is a row, so fewer rows count as its deletion. */
-  row: boolean;
-}
+/** Whether the edit from `before` to `now` (undefined: the file was deleted) removed the test or the row. */
+type Query = (before: Code, now: Code | undefined) => boolean;
 
 /** Whether `file`, a changed `.go`, `.java` or `.py` test file, stopped declaring the test or row named `name`. */
 export function removedDeclaration(owner: string, own: string, file: ChangedTestFile, location: TestLocation): boolean {
@@ -61,24 +51,19 @@ export function removedDeclaration(owner: string, own: string, file: ChangedTest
     : file.rel.endsWith(".py")
       ? pythonQuery(owner, own, file.rel, before, location)
       : javaQuery(owner, own, before);
-  if (!query) return false;
-  const was = query.find(before);
-  const now = file.now === undefined ? new Map<string, Declared>() : query.find(lex(file.rel, file.now));
-  for (const [key, declared] of was) {
-    const after = now.get(key);
-    if (!after) return true;
-    if (query.row && declared.rows !== undefined && after.rows !== undefined && after.rows < declared.rows) return true;
-  }
-  return false;
+  return query?.(before, file.now === undefined ? undefined : lex(file.rel, file.now)) ?? false;
 }
 
 function lex(file: string, text: string): Code {
   const lf = text.replace(/\r\n/g, "\n");
   const mask = computeLexicalMask(lf, commentSyntax(file) ?? "slash");
-  return { text: lf, mask, code: mask.map((c) => (c === LEX_CODE ? 1 : 0)) };
+  let blanked = "";
+  for (let i = 0; i < lf.length; i++) blanked += mask[i] === LEX_COMMENT && lf[i] !== "\n" ? " " : lf[i];
+  return { text: blanked, mask, code: mask.map((c) => (c === LEX_CODE ? 1 : 0)) };
 }
 
-const one = (declared: Declared | undefined): Map<string, Declared> => new Map(declared ? [["", declared]] : []);
+/** Whether both row counts are known and there are fewer now. */
+const fewer = (was: number | undefined, now: number | undefined) => was !== undefined && now !== undefined && now < was;
 
 /** The content between a bracket at `open` and its match, or undefined when unbalanced. */
 function inside({ text, code }: Code, open: number): { from: number; to: number } | undefined {
@@ -87,8 +72,8 @@ function inside({ text, code }: Code, open: number): { from: number; to: number 
   return close === -1 ? undefined : { from: open + 1, to: close };
 }
 
-/** The parts of [from, to) between top-level commas, without comments; empty ones left out. */
-function split({ text, mask, code }: Code, from: number, to: number): string[] {
+/** The parts of [from, to) between top-level commas; empty ones left out. */
+function split({ text, code }: Code, from: number, to: number): string[] {
   const out: string[] = [];
   let depth = 0;
   let part = "";
@@ -101,7 +86,7 @@ function split({ text, mask, code }: Code, from: number, to: number): string[] {
     }
     if (c && "([{".includes(c)) depth++;
     else if (c && ")]}".includes(c)) depth--;
-    if (mask[i] !== LEX_COMMENT) part += text[i];
+    part += text[i];
   }
   return out;
 }
@@ -164,29 +149,36 @@ function namesGoPackage(owner: string, dir: string, location: TestLocation): boo
   );
 }
 
-/** `TestPrice` or `TestPrice/off`: the function, and the string literals in it that spell the subtest. */
+/**
+ * `TestPrice` or `TestPrice/off`: the function, and the string literals that
+ * spell the subtest. A row is gone when the function and the file both hold
+ * fewer of them, so a table moved out of the function or into a constant isn't.
+ */
 function goQuery(owner: string, own: string, rel: string, location: TestLocation): Query | undefined {
   if (!namesGoPackage(owner, path.dirname(path.join(location.root, rel)), location)) return undefined;
   const segments = own.split("/");
   // Go numbers a repeated subtest name (`off#01`).
   const row = segments.length > 1 ? segments[segments.length - 1].replace(/#\d+$/, "") : undefined;
-  return {
-    row: row !== undefined,
-    find: (file) => {
-      const { text, mask, code } = file;
-      for (const m of text.matchAll(new RegExp(`\\bfunc\\s+${escapeRegExp(segments[0])}\\s*\\(`, "g"))) {
-        if (!code[m.index]) continue;
-        const params = inside(file, m.index + m[0].length - 1);
-        const open = params ? text.indexOf("{", params.to) : -1;
-        const body = open === -1 ? undefined : inside(file, open);
-        if (!body) continue;
-        const rows = [...text.slice(body.from, body.to).matchAll(/(["`])((?:\\.|(?!\1)[^\\\n])*)\1/g)].filter(
-          (s) => mask[body.from + s.index] === LEX_STRING && s[2].replace(/\s/g, "_") === row,
-        ).length;
-        return one({ rows });
-      }
-      return one(undefined);
-    },
+  const find = (file: Code) => {
+    const { text, mask, code } = file;
+    const literals = (from: number, to: number) =>
+      [...text.slice(from, to).matchAll(/(["`])((?:\\.|(?!\1)[^\\\n])*)\1/g)].filter(
+        (s) => mask[from + s.index] === LEX_STRING && s[2].replace(/\s/g, "_") === row,
+      ).length;
+    for (const m of text.matchAll(new RegExp(`\\bfunc\\s+${escapeRegExp(segments[0])}\\s*\\(`, "g"))) {
+      if (!code[m.index]) continue;
+      const params = inside(file, m.index + m[0].length - 1);
+      const open = params ? text.indexOf("{", params.to) : -1;
+      const body = open === -1 ? undefined : inside(file, open);
+      if (body) return { inFunction: literals(body.from, body.to), inFile: literals(0, text.length) };
+    }
+    return undefined;
+  };
+  return (before, after) => {
+    const was = find(before);
+    const now = after && find(after);
+    if (!was || !now) return was !== undefined;
+    return row !== undefined && now.inFunction < was.inFunction && now.inFile < was.inFile;
   };
 }
 
@@ -224,11 +216,31 @@ function block(lines: Line[], at: number): Line[] {
   return lines.slice(at + 1, end);
 }
 
-/** How many values the `parametrize` decorators above a test list; undefined when a list isn't literal. */
+/** The lines that belong to this scope: those of an `if` or `try` included, those of a class or function not. */
+function members(lines: Line[]): Line[] {
+  let below: number | undefined;
+  return lines.filter((line) => {
+    if (below !== undefined && line.indent > below) return false;
+    below = /^(?:(?:async\s+)?def|class)\b/.test(line.text) ? line.indent : undefined;
+    return true;
+  });
+}
+
+/** The decorator lines directly above `lines[at]`. */
+function decoratorsAbove(lines: Line[], at: number): Line[] {
+  let first = at;
+  while (first > 0 && lines[first - 1].indent === lines[at].indent && lines[first - 1].text.startsWith("@")) first--;
+  return lines.slice(first, at);
+}
+
+/**
+ * How often the `parametrize` decorators on a test and its classes run it: 0
+ * without any, undefined when a list isn't literal.
+ */
 function parametrizeRows(file: Code, decorators: Line[]): number | undefined {
-  let rows = 0;
+  let rows: number | undefined;
   for (const line of decorators) {
-    const call = /^@[\w.]*\bparametrize\s*\(/.exec(line.text);
+    const call = /^@\s*[\w.]*\bparametrize\s*\(/.exec(line.text);
     if (!call) continue;
     const args = inside(file, line.from + call[0].length - 1);
     if (!args) return undefined;
@@ -240,9 +252,9 @@ function parametrizeRows(file: Code, decorators: Line[]): number | undefined {
     if (!items || items.to !== values.length - 1) return undefined;
     const each = split(list, items.from, items.to);
     if (each.some((v) => v.startsWith("*") || /\sfor\s/.test(v))) return undefined;
-    rows += each.length;
+    rows = (rows ?? 1) * each.length;
   }
-  return rows;
+  return rows ?? 0;
 }
 
 /** A Python file's path below the project as the segments of its module. */
@@ -292,36 +304,132 @@ function namesPythonModule(segments: string[], file: string, location: TestLocat
 function pythonQuery(owner: string, own: string, rel: string, before: Code, location: TestLocation): Query | undefined {
   const segments = owner.split(".");
   const classes: string[] = [];
-  const declaresClass = (cls: string) => new RegExp(`^\\s*class\\s+${escapeRegExp(cls)}\\b`, "m").test(before.text);
+  const lines = logicalLines(before);
+  const declaresClass = (cls: string) =>
+    lines.some((l) => new RegExp(`^class\\s+${escapeRegExp(cls)}\\b`).test(l.text));
   while (segments.length && declaresClass(segments[segments.length - 1])) classes.unshift(segments.pop() as string);
   if (!namesPythonModule(segments, path.join(location.root, rel), location)) return undefined;
   const name = own.replace(/\[.*\]$/s, "");
-  return {
-    row: name !== own,
-    find: (file) => {
-      let lines = logicalLines(file);
-      for (const cls of classes) {
-        const at = lines.findIndex((l) => new RegExp(`^class\\s+${escapeRegExp(cls)}\\b`).test(l.text));
-        if (at === -1) return one(undefined);
-        lines = block(lines, at);
-      }
-      const level = lines.length ? Math.min(...lines.map((l) => l.indent)) : 0;
-      const def = new RegExp(`^(?:async\\s+)?def\\s+${escapeRegExp(name)}\\s*\\(`);
-      const at = lines.findIndex((l) => l.indent === level && def.test(l.text));
-      if (at === -1) return one(undefined);
-      let first = at;
-      while (first > 0 && lines[first - 1].indent === level && lines[first - 1].text.startsWith("@")) first--;
-      return one({ rows: parametrizeRows(file, lines.slice(first, at)) });
-    },
+  const find = (file: Code) => {
+    let scope = logicalLines(file);
+    const outer = members(scope);
+    const decorators: Line[] = [];
+    const marks: Line[] = [];
+    const declared = (pattern: string) => {
+      const inScope = members(scope);
+      marks.push(...inScope.filter((l) => /^pytestmark\b/.test(l.text)));
+      const found = inScope.find((l) => new RegExp(pattern).test(l.text));
+      if (!found) return undefined;
+      const at = scope.indexOf(found);
+      decorators.push(...decoratorsAbove(scope, at));
+      return at;
+    };
+    // Marks are inherited, so a base class can hold rows the test's own declarations don't show.
+    let inherits = false;
+    for (const cls of classes) {
+      const at = declared(`^class\\s+${escapeRegExp(cls)}\\b`);
+      if (at === undefined) return undefined;
+      const bases = /^class\s+\w+\s*\(([\s\S]*)\)\s*:/.exec(scope[at].text)?.[1] ?? "";
+      inherits ||= bases
+        .split(",")
+        .some((b) => !/^\s*(?:object|(?:unittest\.)?(?:IsolatedAsyncio)?TestCase)?\s*$/.test(b));
+      scope = block(scope, at);
+    }
+    if (declared(`^(?:async\\s+)?def\\s+${escapeRegExp(name)}\\s*\\(`) === undefined) return undefined;
+    const elsewhere =
+      inherits || marks.some((l) => /\bparametrize\b/.test(l.text)) || holdsRowsElsewhere(file, outer, decorators);
+    return { rows: elsewhere ? undefined : parametrizeRows(file, decorators) };
   };
+  return (old, after) => {
+    const was = find(old);
+    const now = after && find(after);
+    if (!was || !now) return was !== undefined;
+    return name !== own && fewer(was.rows, now.rows);
+  };
+}
+
+/**
+ * Whether rows of a test can come from somewhere its decorators don't show: a
+ * parametrized fixture, or a mark kept under a name of its own (`@both`).
+ */
+function holdsRowsElsewhere(file: Code, outer: Line[], decorators: Line[]): boolean {
+  if (logicalLines(file).some((l) => /^@[\w.]*\bfixture\s*\([\s\S]*\bparams\s*=/.test(l.text))) return true;
+  return decorators.some((decorator) => {
+    const name = /^@(\w+)(?:\.\w+)*$/.exec(decorator.text)?.[1];
+    if (!name || name === "pytest" || name === "mark") return false;
+    const defines = new RegExp(`^(?:${name}\\s*=|(?:from\\s+\\S+\\s+)?import\\b[\\s\\S]*\\b${name}\\b)`);
+    return outer.some((l) => defines.test(l.text));
+  });
 }
 
 // --- Java ----------------------------------------------------------------------
 
 interface JavaMethod {
   name: string;
-  /** Its annotations and modifiers. */
-  head: { from: number; to: number };
+  /** The simple names of the parameter types, `String` or `int[]`. */
+  types: string[];
+  /** A `@DisplayName` written as a plain literal. */
+  displayName?: string;
+  parameterized: boolean;
+  /** How many values its sources list; undefined when some live elsewhere. */
+  rows?: number;
+}
+
+/** The offset of the `(` matching the `)` at `close`, or -1. */
+function openingParen({ text, code }: Code, close: number): number {
+  let depth = 0;
+  for (let i = close; i >= 0; i--) {
+    if (!code[i]) continue;
+    if (text[i] === ")") depth++;
+    else if (text[i] === "(" && --depth === 0) return i;
+  }
+  return -1;
+}
+
+function parameterTypes(list: string): string[] {
+  let plain = list.replace(/@\s*[\w$.]+(?:\s*\([^()]*\))?/g, "");
+  for (let before = ""; before !== plain; ) {
+    before = plain;
+    plain = plain.replace(/<[^<>]*>/g, "");
+  }
+  return plain
+    .split(",")
+    .map((p) =>
+      p
+        .replace(/\bfinal\b/g, "")
+        .replace("...", "[] ")
+        .trim(),
+    )
+    .filter(Boolean)
+    .map((p) => {
+      const [, type, , dimensions] = /^([\s\S]*?)\s*\b([\w$]+)\s*((?:\[\s*\])*)$/.exec(p) ?? ["", p, "", ""];
+      return simpleType(`${type}${dimensions}`);
+    });
+}
+
+const simpleType = (type: string) => type.replace(/\s/g, "").replace(/^(?:[\w$]+\.)+/, "");
+
+/** The method whose body opens at `open`, when what precedes it is a method's signature. */
+function javaMethod(file: Code, head: number, open: number): JavaMethod | undefined {
+  const { text, code } = file;
+  const end = /\)\s*(?:throws\b[^{;()]*)?$/.exec(text.slice(head, open));
+  if (!end || !code[head + end.index]) return undefined;
+  const paren = openingParen(file, head + end.index);
+  const name = /([\w$]+)\s*$/.exec(text.slice(head, paren));
+  if (paren < head || !name || /(?:[@.]|\bnew|\brecord)\s*$/.test(text.slice(head, head + name.index)))
+    return undefined;
+  const annotations = text.slice(head, head + name.index);
+  const literal = /@\s*(?:[\w$]+\.)*DisplayName\s*\(\s*(?:value\s*=\s*)?"((?:\\.|[^"\\\n])*)"\s*\)/.exec(annotations);
+  const parameterized = /@\s*(?:[\w$]+\.)*ParameterizedTest\b/.test(annotations);
+  const rows = javaRows(file, head, head + name.index);
+  return {
+    name: name[1],
+    types: parameterTypes(text.slice(paren + 1, head + end.index)),
+    displayName: literal?.[1].replace(/\\(["'\\])/g, "$1"),
+    parameterized,
+    // A parameterized test without a source here gets its rows from somewhere else.
+    rows: parameterized && rows === 0 ? undefined : rows,
+  };
 }
 
 /** The methods with a body that `cls` (`CartTest`, then its nested classes) declares itself. */
@@ -345,11 +453,9 @@ function javaMethods(file: Code, classes: string[]): JavaMethod[] {
     else if (text[i] === ")") parens--;
     else if (parens === 0 && text[i] === ";") head = i + 1;
     else if (parens === 0 && text[i] === "{") {
-      // A member's body: a method when a parameter list precedes it, and skipped either way.
-      const signature = /(?<![\w$.@])([\w$]+)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*(?:throws\b[^{;()]*)?$/.exec(
-        text.slice(head, i),
-      );
-      if (signature) out.push({ name: signature[1], head: { from: head, to: head + signature.index } });
+      // A member's body: skipped whether or not it is a method's.
+      const method = javaMethod(file, head, i);
+      if (method) out.push(method);
       const body = inside(file, i);
       if (!body) break;
       i = body.to;
@@ -361,10 +467,10 @@ function javaMethods(file: Code, classes: string[]): JavaMethod[] {
 
 const SOURCE_VALUES: Record<string, number> = { NullSource: 1, EmptySource: 1, NullAndEmptySource: 2 };
 
-/** How many values the source annotations of a method list; undefined when some live elsewhere. */
-function javaRows(file: Code, { from, to }: { from: number; to: number }): number | undefined {
+/** How many values the source annotations in [from, to) list; undefined when some live elsewhere. */
+function javaRows(file: Code, from: number, to: number): number | undefined {
   let rows = 0;
-  for (const m of file.text.slice(from, to).matchAll(/@(?:\w+\.)*(\w+)(\s*\()?/g)) {
+  for (const m of file.text.slice(from, to).matchAll(/@\s*(?:\w+\.)*(\w+)(\s*\()?/g)) {
     const [, annotation, open] = m;
     if (!file.code[from + m.index] || !/Source$/.test(annotation)) continue;
     if (annotation in SOURCE_VALUES) {
@@ -389,6 +495,7 @@ function javaRows(file: Code, { from, to }: { from: number; to: number }): numbe
     } else if (annotation === "CsvSource") {
       const block = named.get("textBlock");
       const value = named.get("value");
+      if (block && !block.startsWith('"""')) return undefined;
       if (block)
         rows += block
           .slice(3, -3)
@@ -405,10 +512,17 @@ function javaRows(file: Code, { from, to }: { from: number; to: number }): numbe
   return rows;
 }
 
+/** The rows of several overloads together; undefined when one can't be counted. */
+const totalRows = (methods: JavaMethod[]) =>
+  methods.reduce<number | undefined>(
+    (sum, m) => (sum === undefined || m.rows === undefined ? undefined : sum + m.rows),
+    0,
+  );
+
 /**
  * `shop.CartTest$Off` + `price(boolean)[2]`, `price{boolean}[2]` or
- * `placesOrder()`; Gradle names a row by its display name alone (`[2] false`),
- * which any parameterized method of the class can hold.
+ * `placesOrder()`; Gradle names a test by its `@DisplayName`, and a row by its
+ * display name alone (`[2] false`), which any parameterized method can hold.
  */
 function javaQuery(owner: string, own: string, before: Code): Query | undefined {
   const [top, ...nested] = owner.split("$");
@@ -416,20 +530,30 @@ function javaQuery(owner: string, own: string, before: Code): Query | undefined 
   const pkg = /^\s*package\s+([\w.]+)\s*;/m.exec(before.text)?.[1] ?? "";
   if (pkg !== top.slice(0, Math.max(dot, 0))) return undefined;
   const classes = [top.slice(dot + 1), ...nested];
-  const displayName = /^\[\d+\]/.test(own);
-  const method = /^[\w$]+/.exec(own)?.[0];
-  if (!displayName && !method) return undefined;
-  return {
-    row: /\[\d+\]/.test(own),
-    find: (file) =>
-      new Map(
-        javaMethods(file, classes)
-          .filter((m) =>
-            displayName
-              ? /@(?:\w+\.)*ParameterizedTest\b/.test(file.text.slice(m.head.from, m.head.to))
-              : m.name === method,
-          )
-          .map((m) => [m.name, { rows: javaRows(file, m.head) }]),
-      ),
+  const row = /\[\d+\]/.test(own);
+  const named = (methods: JavaMethod[], name: string) => methods.filter((m) => m.name === name);
+  /** Fewer overloads of `name`, or for a row fewer values in them. */
+  const dropped = (was: JavaMethod[], now: JavaMethod[], name: string) =>
+    named(now, name).length < named(was, name).length ||
+    (row && fewer(totalRows(named(was, name)), totalRows(named(now, name))));
+  return (old, after) => {
+    const was = javaMethods(old, classes);
+    const now = after ? javaMethods(after, classes) : [];
+    const displayed = was.filter((m) => m.displayName === own);
+    if (displayed.length) {
+      // The method staying under another display name is not a deletion.
+      const left = now.filter((m) => m.displayName === own || displayed.some((d) => d.name === m.name));
+      return left.length < displayed.length;
+    }
+    if (/^\[\d+\]/.test(own)) return was.some((m) => m.parameterized && dropped(was, now, m.name));
+    const [, name, list] = /^([\w$]+)(?:[({](.*)[)}])?(?:\[\d+\])?$/s.exec(own) ?? [];
+    if (!name) return false;
+    if (list === undefined) return dropped(was, now, name);
+    const types = list.split(",").map(simpleType).filter(Boolean).join();
+    const overload = (methods: JavaMethod[]) => named(methods, name).filter((m) => m.types.join() === types);
+    if (!overload(was).length) return false;
+    // A changed parameter list alone leaves the method there.
+    if (!overload(now).length) return named(now, name).length < named(was, name).length;
+    return row && fewer(totalRows(overload(was)), totalRows(overload(now)));
   };
 }
