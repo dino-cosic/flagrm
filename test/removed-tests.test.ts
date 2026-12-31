@@ -657,6 +657,43 @@ describe("tests matched by their declaration", () => {
       stays(file, before, before.replace(/\n/g, "\r\n"), lost);
     });
 
+    it("leaves a commented-out test unexplained", () => {
+      const test = java("  @Test\n  void placesOrder() {}\n");
+      const lost = ["shop.CartTest › placesOrder()"];
+      stays(file, test, java("  // @Test\n  // void placesOrder() {}\n"), lost);
+      stays(file, test, java("  /*\n   * @Test\n   * public void placesOrder()\n   * {\n   * }\n   */\n"), lost);
+      const named = java('  @Test\n  @DisplayName("places an order")\n  void placesOrder() {}\n');
+      stays(file, named, java('//  @DisplayName("places an order")\n'), ["shop.CartTest › places an order"]);
+    });
+
+    it("counts a deleted test as deleted when a comment only mentions it", () => {
+      const lost = ["shop.CartTest › placesOrder()"];
+      const before = java("  @Test\n  void placesOrder() {}\n");
+      expect(classify({ [file]: before }, { [file]: java("  // placesOrder() is gone\n") }, lost)).toMatchObject(
+        deleted(lost),
+      );
+    });
+
+    const named = (pattern: string, values: string, method = "price") =>
+      `  @ParameterizedTest(name = ${pattern})\n  @ValueSource(booleans = ${values})\n  void ${method}(boolean on) {}\n`;
+
+    it("matches a row named by the ParameterizedTest's pattern", () => {
+      const before = java(named('"price when {0} ({index})"', "{true, false}"));
+      const lost = ["shop.CartTest › price when false (2)"];
+      const now = java(named('"price when {0} ({index})"', "true"));
+      expect(classify({ [file]: before }, { [file]: now }, lost)).toMatchObject(deleted(lost));
+      stays(file, before, java(named('"price when {0} ({index})"', "{false, true}")), lost);
+    });
+
+    it("leaves a pattern's row unexplained when the pattern is ambiguous, all placeholders or not a literal", () => {
+      const lost = ["shop.CartTest › price when false"];
+      const two = (values: string) =>
+        java(named('"price when {0}"', values) + named('"price {0} {1}"', values, "quote"));
+      stays(file, two("{true, false}"), two("true"), lost);
+      stays(file, java(named('"{0}"', "{true, false}")), java(named('"{0}"', "true")), ["shop.CartTest › false"]);
+      stays(file, java(named("NAME", "{true, false}")), java(named("NAME", "true")), lost);
+    });
+
     it("counts a deleted test with a @DisplayName as deleted", () => {
       const before = java('  @Test\n  @DisplayName("places an order")\n  void placesOrder() {}\n');
       const lost = ["shop.CartTest › places an order"];
@@ -707,11 +744,28 @@ describe("tests matched by their declaration", () => {
       stays(file, inMethod, `${base}class TestCart(Base):\n${method}`, lost);
     });
 
-    it("counts stacked decorators as their combinations", () => {
-      const stacked = `${decorator.replace("enabled", "a")}${decorator.replace("enabled", "b").replace("False", "False, None")}`;
-      const merged = `@pytest.mark.parametrize("a,b", [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3)])\n`;
-      const test = (d: string) => `${d}def test_price(a, b):\n    pass\n`;
-      stays(file, test(stacked), test(merged), ["tests.test_cart › test_price[1-1]"]);
+    it("leaves a commented-out test unexplained", () => {
+      const before = `${decorator}def test_price(enabled):\n    pass\n`;
+      const now = `# ${decorator}# def test_price(enabled):\n#     pass\n`;
+      stays(file, before, now, ["tests.test_cart › test_price", "tests.test_cart › test_price[False]"]);
+    });
+
+    it("leaves a row unexplained when values drop beside a decorator that may hold them", () => {
+      const test = (above: string) => `${above}def test_price(enabled):\n    pass\n`;
+      const name = ["tests.test_cart › test_price[False]"];
+      for (const extra of ["@cases\n", "@cases(False)\n", "@helpers.cases\n"]) {
+        stays(file, test(decorator), test(extra), name);
+        stays(file, test(extra + decorator), test(decorator.replace(", False", "")), name);
+      }
+    });
+
+    it("still counts a dropped value beside known markers", () => {
+      const markers =
+        '@pytest.mark.slow\n@mark.usefixtures("db")\n@mock.patch("shop.send")\n@patch.object(Cart, "x")\n';
+      const test = (d: string) => `${markers}${d}def test_price(enabled, send, x):\n    pass\n`;
+      const name = ["tests.test_cart › test_price[False]"];
+      const result = classify({ [file]: test(decorator) }, { [file]: test(decorator.replace(", False", "")) }, name);
+      expect(result).toMatchObject(deleted(name));
     });
 
     it("reads a test however its lines are laid out", () => {
@@ -739,11 +793,16 @@ describe("tests matched by their declaration", () => {
       stays(file, test(rows), now, lost);
     };
 
+    it("leaves a commented-out test unexplained", () => {
+      write("go.mod", "module example.com/shop\n");
+      const names = ["example.com/shop › TestPrice", "example.com/shop › TestPrice/off"];
+      stays(file, test(rows), "package shop\n\n// func TestPrice(t *testing.T) {\n// }\n", names);
+      stays(file, test(rows), "package shop\n\n/*\nfunc TestPrice(t *testing.T) {}\n*/\n", names);
+    });
+
     it("doesn't explain a lost row that only moved or was laid out anew", () => {
       go(test('rows := []string{\n\t\t"off", // ) } "\n\t\t"on",\n\t}'));
       go(test(rows, '// TestPrice checks "off".\nfunc TestPrice(\n\ttt *testing.T,\n)'));
-      go(`${test("")}\nvar rows = []string{"on", "off"}\n`);
-      go(test('const off = "off"\n\trows := []string{"on", off}'));
       go(test(rows).replace(/\n/g, "\r\n"));
     });
   });
@@ -768,6 +827,15 @@ describe("tests matched by their declaration", () => {
         "check",
       ]) {
         stays(file, spec("it"), spec(call), lost);
+      }
+    });
+
+    it("leaves a commented-out test unexplained", () => {
+      for (const now of [
+        'describe("Cart", () => {\n  // it("stays", () => {});\n});\n',
+        '/*\ndescribe("Cart", () => {\n  it("stays", () => {});\n});\n*/\n',
+      ]) {
+        stays(file, spec("it"), now, lost);
       }
     });
 

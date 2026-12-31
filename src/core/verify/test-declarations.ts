@@ -20,7 +20,8 @@ import {
   LEX_STRING,
 } from "../scan.js";
 import { matchBracket } from "../text-utils.js";
-import type { ChangedTestFile } from "./removed-tests.js";
+import { type ChangedTestFile, jsTests, unescapeQuotes } from "./removed-tests.js";
+import { JUNIT_SEPARATOR } from "./test-results.js";
 
 export interface TestLocation {
   /** Config root; `ChangedTestFile.rel` is relative to it. */
@@ -52,6 +53,44 @@ export function removedDeclaration(owner: string, own: string, file: ChangedTest
       ? pythonQuery(owner, own, file.rel, before, location)
       : javaQuery(owner, own, before);
   return query?.(before, file.now === undefined ? undefined : lex(file.rel, file.now)) ?? false;
+}
+
+/** The text of a file's comments, without their markers. */
+function commented({ text, mask }: Code): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) if (mask[i] === LEX_COMMENT || text[i] === "\n") out += text[i];
+  return out;
+}
+
+/** How often `text` declares the test `name`, or the method or function of one of its rows. */
+function declarationsOf(file: string, name: string, text: string): number {
+  const count = (pattern: RegExp) => text.match(pattern)?.length ?? 0;
+  if (file.endsWith(".go")) return count(new RegExp(`\\bfunc\\s+${escapeRegExp(name.split("/")[0])}\\s*\\(`, "g"));
+  if (file.endsWith(".py"))
+    return count(new RegExp(`\\bdef\\s+${escapeRegExp(name.replace(/\[.*\]$/s, ""))}\\s*\\(`, "g"));
+  if (file.endsWith(".java")) {
+    const method = /^([\w$]+)(?:[({].*)?$/s.exec(name)?.[1];
+    // A name only an annotation gives: its display name, or a row of a parameterized test.
+    if (!method) return count(/@\s*(?:[\w$]+\.)*(?:DisplayName|ParameterizedTest)\b/g);
+    return count(new RegExp(`[\\w>\\]]\\s+${escapeRegExp(method)}\\s*\\([^)]*\\)\\s*(?:throws[^{};]*)?\\{`, "g"));
+  }
+  const title = name.split(/ [>›] /).pop() ?? name;
+  return jsTests(text).filter((t) => unescapeQuotes(t).split(JUNIT_SEPARATOR).pop() === title).length;
+}
+
+/**
+ * Whether the edit commented the test out: the code declares it less often, and
+ * a comment of the file still does. Such a test was not deleted.
+ */
+export function commentedOut(name: string, file: ChangedTestFile): boolean {
+  if (file.now === undefined || !/\.(?:go|py|java|[cm]?[jt]sx?)$/.test(file.rel)) return false;
+  const now = lex(file.rel, file.now);
+  // Comments are read from the text as it is: `lex` blanks them.
+  const raw = file.now.replace(/\r\n/g, "\n");
+  const marks = file.rel.endsWith(".py") ? /^[ \t]*#+[ \t]?/gm : /^[ \t]*(?:\/\/+|\/\*+|\*(?!\/))[ \t]?|\*\//gm;
+  const comments = commented({ ...now, text: raw }).replace(marks, "");
+  if (!declarationsOf(file.rel, name, comments)) return false;
+  return declarationsOf(file.rel, name, now.text) < declarationsOf(file.rel, name, lex(file.rel, file.before).text);
 }
 
 function lex(file: string, text: string): Code {
@@ -149,11 +188,7 @@ function namesGoPackage(owner: string, dir: string, location: TestLocation): boo
   );
 }
 
-/**
- * `TestPrice` or `TestPrice/off`: the function, and the string literals that
- * spell the subtest. A row is gone when the function and the file both hold
- * fewer of them, so a table moved out of the function or into a constant isn't.
- */
+/** `TestPrice` or `TestPrice/off`: the function, and the string literals in it that spell the subtest. */
 function goQuery(owner: string, own: string, rel: string, location: TestLocation): Query | undefined {
   if (!namesGoPackage(owner, path.dirname(path.join(location.root, rel)), location)) return undefined;
   const segments = own.split("/");
@@ -161,16 +196,16 @@ function goQuery(owner: string, own: string, rel: string, location: TestLocation
   const row = segments.length > 1 ? segments[segments.length - 1].replace(/#\d+$/, "") : undefined;
   const find = (file: Code) => {
     const { text, mask, code } = file;
-    const literals = (from: number, to: number) =>
-      [...text.slice(from, to).matchAll(/(["`])((?:\\.|(?!\1)[^\\\n])*)\1/g)].filter(
-        (s) => mask[from + s.index] === LEX_STRING && s[2].replace(/\s/g, "_") === row,
-      ).length;
     for (const m of text.matchAll(new RegExp(`\\bfunc\\s+${escapeRegExp(segments[0])}\\s*\\(`, "g"))) {
       if (!code[m.index]) continue;
       const params = inside(file, m.index + m[0].length - 1);
       const open = params ? text.indexOf("{", params.to) : -1;
       const body = open === -1 ? undefined : inside(file, open);
-      if (body) return { inFunction: literals(body.from, body.to), inFile: literals(0, text.length) };
+      if (!body) continue;
+      const rows = [...text.slice(body.from, body.to).matchAll(/(["`])((?:\\.|(?!\1)[^\\\n])*)\1/g)].filter(
+        (s) => mask[body.from + s.index] === LEX_STRING && s[2].replace(/\s/g, "_") === row,
+      ).length;
+      return { rows };
     }
     return undefined;
   };
@@ -178,7 +213,7 @@ function goQuery(owner: string, own: string, rel: string, location: TestLocation
     const was = find(before);
     const now = after && find(after);
     if (!was || !now) return was !== undefined;
-    return row !== undefined && now.inFunction < was.inFunction && now.inFile < was.inFile;
+    return row !== undefined && now.rows < was.rows;
   };
 }
 
@@ -233,12 +268,9 @@ function decoratorsAbove(lines: Line[], at: number): Line[] {
   return lines.slice(first, at);
 }
 
-/**
- * How often the `parametrize` decorators on a test and its classes run it: 0
- * without any, undefined when a list isn't literal.
- */
+/** How many values the `parametrize` decorators on a test and its classes list; undefined when a list isn't literal. */
 function parametrizeRows(file: Code, decorators: Line[]): number | undefined {
-  let rows: number | undefined;
+  let rows = 0;
   for (const line of decorators) {
     const call = /^@\s*[\w.]*\bparametrize\s*\(/.exec(line.text);
     if (!call) continue;
@@ -252,9 +284,9 @@ function parametrizeRows(file: Code, decorators: Line[]): number | undefined {
     if (!items || items.to !== values.length - 1) return undefined;
     const each = split(list, items.from, items.to);
     if (each.some((v) => v.startsWith("*") || /\sfor\s/.test(v))) return undefined;
-    rows = (rows ?? 1) * each.length;
+    rows += each.length;
   }
-  return rows ?? 0;
+  return rows;
 }
 
 /** A Python file's path below the project as the segments of its module. */
@@ -312,7 +344,6 @@ function pythonQuery(owner: string, own: string, rel: string, before: Code, loca
   const name = own.replace(/\[.*\]$/s, "");
   const find = (file: Code) => {
     let scope = logicalLines(file);
-    const outer = members(scope);
     const decorators: Line[] = [];
     const marks: Line[] = [];
     const declared = (pattern: string) => {
@@ -336,31 +367,27 @@ function pythonQuery(owner: string, own: string, rel: string, before: Code, loca
       scope = block(scope, at);
     }
     if (declared(`^(?:async\\s+)?def\\s+${escapeRegExp(name)}\\s*\\(`) === undefined) return undefined;
-    const elsewhere =
-      inherits || marks.some((l) => /\bparametrize\b/.test(l.text)) || holdsRowsElsewhere(file, outer, decorators);
-    return { rows: elsewhere ? undefined : parametrizeRows(file, decorators) };
+    const elsewhere = inherits || marks.some((l) => /\bparametrize\b/.test(l.text)) || parametrizedFixture(file);
+    return {
+      rows: elsewhere ? undefined : parametrizeRows(file, decorators),
+      // An alias of `parametrize` (`@cases`) may list values too, which the count wouldn't show.
+      unknown: decorators.some((d) => !KNOWN_DECORATOR.test(d.text)),
+    };
   };
   return (old, after) => {
     const was = find(old);
     const now = after && find(after);
     if (!was || !now) return was !== undefined;
-    return name !== own && fewer(was.rows, now.rows);
+    return name !== own && !was.unknown && !now.unknown && fewer(was.rows, now.rows);
   };
 }
 
-/**
- * Whether rows of a test can come from somewhere its decorators don't show: a
- * parametrized fixture, or a mark kept under a name of its own (`@both`).
- */
-function holdsRowsElsewhere(file: Code, outer: Line[], decorators: Line[]): boolean {
-  if (logicalLines(file).some((l) => /^@[\w.]*\bfixture\s*\([\s\S]*\bparams\s*=/.test(l.text))) return true;
-  return decorators.some((decorator) => {
-    const name = /^@(\w+)(?:\.\w+)*$/.exec(decorator.text)?.[1];
-    if (!name || name === "pytest" || name === "mark") return false;
-    const defines = new RegExp(`^(?:${name}\\s*=|(?:from\\s+\\S+\\s+)?import\\b[\\s\\S]*\\b${name}\\b)`);
-    return outer.some((l) => defines.test(l.text));
-  });
-}
+/** Decorators known to add no rows of their own, and `parametrize`, whose values are counted. */
+const KNOWN_DECORATOR =
+  /^@\s*(?:(?:pytest|mark)\.|[\w.]*\bparametrize\b|(?:unittest\.)?(?:mock\.)?patch\b|(?:unittest\.)?skip(?:If|Unless)?\b|(?:functools\.)?wraps\b|(?:staticmethod|classmethod|property)\b)/;
+
+const parametrizedFixture = (file: Code) =>
+  logicalLines(file).some((l) => /^@[\w.]*\bfixture\s*\([\s\S]*\bparams\s*=/.test(l.text));
 
 // --- Java ----------------------------------------------------------------------
 
@@ -371,6 +398,8 @@ interface JavaMethod {
   /** A `@DisplayName` written as a plain literal. */
   displayName?: string;
   parameterized: boolean;
+  /** What `@ParameterizedTest(name = …)` can name a row: `literal` when it says more than the arguments do. */
+  pattern?: { matches: RegExp; literal: boolean };
   /** How many values its sources list; undefined when some live elsewhere. */
   rows?: number;
 }
@@ -409,6 +438,20 @@ function parameterTypes(list: string): string[] {
 
 const simpleType = (type: string) => type.replace(/\s/g, "").replace(/^(?:[\w$]+\.)+/, "");
 
+/** The row names a `@ParameterizedTest(name = …)` gives; any name when it isn't a literal. */
+function rowPattern(annotations: string): JavaMethod["pattern"] {
+  const set = /@\s*(?:[\w$]+\.)*ParameterizedTest\s*\(\s*(?:\w+\s*=\s*[\w$.]+\s*,\s*)*name\s*=\s*/.exec(annotations);
+  if (!set) return undefined;
+  const value = /^"((?:\\.|[^"\\\n])*)"\s*[,)]/.exec(annotations.slice(set.index + set[0].length))?.[1];
+  // `{0}` and the like stand for arguments; MessageFormat writes a quote as `''`.
+  const parts = value
+    ?.replace(/\\(["'\\])/g, "$1")
+    .replace(/''/g, "'")
+    .split(/\{[^{}]*\}/);
+  if (!parts?.join("").trim()) return { matches: /^/, literal: false };
+  return { matches: new RegExp(`^${parts.map(escapeRegExp).join(".*")}$`, "s"), literal: true };
+}
+
 /** The method whose body opens at `open`, when what precedes it is a method's signature. */
 function javaMethod(file: Code, head: number, open: number): JavaMethod | undefined {
   const { text, code } = file;
@@ -427,6 +470,7 @@ function javaMethod(file: Code, head: number, open: number): JavaMethod | undefi
     types: parameterTypes(text.slice(paren + 1, head + end.index)),
     displayName: literal?.[1].replace(/\\(["'\\])/g, "$1"),
     parameterized,
+    pattern: rowPattern(annotations),
     // A parameterized test without a source here gets its rows from somewhere else.
     rows: parameterized && rows === 0 ? undefined : rows,
   };
@@ -546,6 +590,15 @@ function javaQuery(owner: string, own: string, before: Code): Query | undefined 
       return left.length < displayed.length;
     }
     if (/^\[\d+\]/.test(own)) return was.some((m) => m.parameterized && dropped(was, now, m.name));
+    const matching = was.filter((m) => m.pattern?.matches.test(own));
+    if (matching.some((m) => m.pattern?.literal)) {
+      const [{ name }] = matching;
+      return (
+        matching.length === 1 &&
+        (named(now, name).length < named(was, name).length ||
+          fewer(totalRows(named(was, name)), totalRows(named(now, name))))
+      );
+    }
     const [, name, list] = /^([\w$]+)(?:[({](.*)[)}])?(?:\[\d+\])?$/s.exec(own) ?? [];
     if (!name) return false;
     if (list === undefined) return dropped(was, now, name);

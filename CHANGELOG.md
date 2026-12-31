@@ -18,7 +18,8 @@ contain breaking changes.
   file: a removed subtest or parameterized row counts as deleted, and a
   deletion elsewhere no longer explains a test that stopped running. When a
   declaration can't be read with certainty (rows that live elsewhere, an edit
-  that only moves or reformats), the test stays unexplained. A Go
+  that only moves or reformats), the test stays unexplained. So does a
+  test that was commented out. A Go
   test is found through the module path in `go.mod`. The short
   and relative classnames that some JUnit reporters write are read too, unless
   two packages with tests share the name. So is

@@ -12,7 +12,7 @@ import { flagWords, words } from "../flag-words.js";
 import { fileAt } from "../git.js";
 import { computeCodeMask, computeCommentMask, escapeRegExp, isTestPath } from "../scan.js";
 import type { RecordedName } from "../types.js";
-import { removedDeclaration, type TestLocation } from "./test-declarations.js";
+import { commentedOut, removedDeclaration, type TestLocation } from "./test-declarations.js";
 import { JUNIT_SEPARATOR, testKey } from "./test-results.js";
 
 export interface RemovedTests {
@@ -155,6 +155,8 @@ function isDeleted(name: string, keyStillRuns: boolean, files: ChangedTestFile[]
       ? text.includes(own)
       : new RegExp(`\\b${escapeRegExp(own)}\\b`).test(text) && (!ownerName || text.includes(ownerName));
   return files.some((f) => {
+    // JavaScript titles are read from the whole name, the others from the name without its owner.
+    if (commentedOut(/\.[cm]?[jt]sx?$/.test(f.rel) ? name : own, f)) return false;
     if (/\.(?:go|py|java)$/.test(f.rel)) return removedDeclaration(owner, own, f, location);
     const textRemoved =
       has(f.before) &&
@@ -166,7 +168,7 @@ function isDeleted(name: string, keyStillRuns: boolean, files: ChangedTestFile[]
 }
 
 /** A literal's content without the escapes that only depend on its quotes. */
-const unescapeQuotes = (literal: string) => literal.replace(/\\(["'`])/g, "$1");
+export const unescapeQuotes = (literal: string) => literal.replace(/\\(["'`])/g, "$1");
 
 /**
  * Whether a JavaScript test is declared fewer times now. Result names join
@@ -222,7 +224,7 @@ const JS_TEST =
   /(?<![\w$.])(describe|fdescribe|xdescribe|context|suite|it|fit|xit|test)(?:\s*\.\s*(?:concurrent|sequential|shuffle|fails|failing|only|skip|todo|(?:each|for)\s*(?:\([\s\S]*?\)|`[\s\S]*?`)|(?:skipIf|runIf)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)))*\s*\(\s*(['"`])((?:\\.|(?!\2)[^\\])*)\2/g;
 
 /** `it`/`test` titles prefixed with the titles of the `describe` blocks around them (by brace depth over code). */
-function jsTests(text: string): string[] {
+export function jsTests(text: string): string[] {
   const code = computeCodeMask(text);
   const out: string[] = [];
   const open: Array<{ title: string; depth: number }> = [];
