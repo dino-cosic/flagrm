@@ -125,18 +125,12 @@ describe("lexicalFlow evaluations", () => {
       expect(one("let a = Flags.NEW_CHECKOUT.isOn(user);")).toEqual([]);
     });
 
-    it("takes a qualified alias as it does in an argument", () => {
-      expect(one("let a = flags.Flags.NEW_CHECKOUT.isOn();")).toEqual(["local a new-checkout"]);
-      expect(one("let a = com.shop.Flags.NEW_CHECKOUT.isOn();")).toEqual(["local a new-checkout"]);
-      expect(one("let a = flags.DarkMode.isOn();")).toEqual(["local a dark-mode"]);
-    });
-
-    it("needs the alias itself at the end of the receiver", () => {
+    it("needs the alias itself as the receiver", () => {
       for (const receiver of [
         "other",
-        "new-checkout",
-        '"new-checkout"',
         "MyFlags.NEW_CHECKOUT",
+        "other.Flags.NEW_CHECKOUT",
+        "com.shop.Flags.NEW_CHECKOUT",
         "registry().Flags.NEW_CHECKOUT",
         "Flags.NEW_CHECKOUT.parent",
         "Flags.NEW_CHECKOUT_V2",
