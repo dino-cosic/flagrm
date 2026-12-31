@@ -106,7 +106,8 @@ implementation and on the mocks.
 ## Java / Spring
 
 **`@ConditionalOnProperty`, `@ConditionalOnBooleanProperty`.** The ON bean
-(`havingValue` true, or none) stays without the annotation; delete the OFF bean and its tests.
+(`havingValue` true, or none) stays without the annotation; delete the OFF
+bean and its tests.
 
 **`@Value`.** Delete the field or constructor parameter, keep the ON path where
 it was read, and drop the matching argument wherever the class is built.
