@@ -220,9 +220,20 @@ describe("Spring configuration files", () => {
 describe("configKeys", () => {
   const keys = (flag: string) => getAdapter("java").configKeys?.(flag);
 
-  it("gives the environment variable spellings of a dotted flag", () => {
-    expect(keys("features.new-checkout")).toEqual(["FEATURES_NEWCHECKOUT", "FEATURES_NEW_CHECKOUT"]);
-    expect(keys("features.express")).toEqual(["FEATURES_EXPRESS"]);
+  it("gives the environment variable spellings of a dotted flag, then those inside a longer string", () => {
+    const inString = (flag: string) => [
+      `\${${flag}}`,
+      `\${${flag}:true}`,
+      `\${${flag}:false}`,
+      `${flag}=true`,
+      `${flag}=false`,
+    ];
+    expect(keys("features.new-checkout")).toEqual([
+      "FEATURES_NEWCHECKOUT",
+      "FEATURES_NEW_CHECKOUT",
+      ...inString("features.new-checkout"),
+    ]);
+    expect(keys("features.express")).toEqual(["FEATURES_EXPRESS", ...inString("features.express")]);
   });
 
   it("gives none for a flag without a dot", () => {
@@ -287,6 +298,45 @@ describe("leftovers", () => {
     const result = await leftovers({ [file]: text });
     expect(result.status).toBe("fail");
     expect(result.findings.join("\n")).toContain(file);
+  });
+
+  // The flag inside a longer string, or under Spring's other spelling of the same property.
+  it.each([
+    ["src/main/java/B.java", `@ConditionalOnExpression("\${${FLAG}:false}") class B {}\n`],
+    ["src/main/java/B.java", `@ConditionalOnExpression("\${${FLAG}}") class B {}\n`],
+    ["src/main/java/B.java", `class B { @Value("#{\${${FLAG}:true} ? 1 : 2}") int n; }\n`],
+    ["src/main/kotlin/B.kt", `class B { @Value("\\\${${FLAG}}") lateinit var on: String }\n`],
+    ["src/main/resources/logback.xml", `<c><if condition="\${${FLAG}}"/></c>\n`],
+    ["src/test/java/BTest.java", `@SpringBootTest(properties = "${FLAG}=true") class BTest {}\n`],
+    ["src/test/java/BTest.java", `class BTest { void a() { runner.withPropertyValues("${FLAG}=false"); } }\n`],
+    ["src/main/resources/application.yml", "features:\n  newCheckout: true\n"],
+    ["src/main/resources/application-prod.properties", "features.newCheckout=false\n"],
+    ["src/main/java/B.java", '@ConditionalOnBooleanProperty(prefix = "features", name = "new-checkout") class B {}\n'],
+    ["src/main/java/B.java", '@ConditionalOnBooleanProperty("features.new-checkout") class B {}\n'],
+  ])("fails on %s with %s", async (file, text) => {
+    const result = await leftovers({ [file]: text });
+    expect(result.status).toBe("fail");
+    expect(result.findings.join("\n")).toContain(file);
+  });
+
+  it("warns about a placeholder in a comment", async () => {
+    const result = await leftovers({ "src/main/java/B.java": `// was \${${FLAG}}\nclass B {}\n` });
+    expect(result.status).toBe("warn");
+  });
+
+  it("leaves a longer flag's placeholders and other spellings alone", async () => {
+    const result = await leftovers({
+      "src/main/java/B.java": [
+        `@ConditionalOnExpression("\${${FLAG}-v2:false}") class B {`,
+        `  String a = "\${${FLAG}-v2}";`,
+        `  String b = "${FLAG}-v2=true";`,
+        '  @ConditionalOnBooleanProperty(prefix = "features", name = "new-checkout-v2") void c() {}',
+        "}",
+        "",
+      ].join("\n"),
+      "src/main/resources/application.yml": "features:\n  newCheckoutV2: true\n  darkMode: true\n",
+    });
+    expect(result.findings).toEqual([]);
   });
 
   it("leaves another flag's configuration alone", async () => {

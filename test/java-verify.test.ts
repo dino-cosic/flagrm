@@ -72,7 +72,7 @@ describe("verify on the java-spring fixture", () => {
 
   it.each([
     [PROD, "features:\n  new-checkout: true\n  dark-mode: true\n", `still configured ${FLAG}`],
-    ["src/main/resources/application.properties", `${FLAG}=true\n`, `still references ${FLAG}`],
+    ["src/main/resources/application.properties", `${FLAG}=true\n`, `still references ${FLAG}=true`],
     [".env", "FEATURES_NEWCHECKOUT=true\n", "still references FEATURES_NEWCHECKOUT"],
     [
       "docker-compose.yml",

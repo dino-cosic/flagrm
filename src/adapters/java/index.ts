@@ -75,6 +75,24 @@ function configLines(p: DetectedProject, cwd: string): string[] {
   ];
 }
 
+/**
+ * The environment variables Spring binds `features.new-checkout` to, and how the property
+ * is written inside a longer string (`@ConditionalOnExpression`, SpEL, XML, test
+ * properties). Without a dot, the name alone would match unrelated words.
+ */
+function springSpellings(flag: string): string[] {
+  if (!flag.includes(".")) return [];
+  const variables = [flag.replace(/-/g, ""), flag.replace(/-/g, "_")].map((s) => s.replace(/\./g, "_").toUpperCase());
+  return [
+    ...new Set(variables),
+    `\${${flag}}`,
+    `\${${flag}:true}`,
+    `\${${flag}:false}`,
+    `${flag}=true`,
+    `${flag}=false`,
+  ];
+}
+
 export const javaAdapter: Adapter = {
   id: "java",
   defaultGlobs: JAVA_GLOBS,
@@ -97,12 +115,7 @@ export const javaAdapter: Adapter = {
     return `set testResults: ${pattern}`;
   },
   discover: async (ctx) => discoverJavaFlags(ctx),
-  // Spring binds `features.new-checkout` to these environment variables. Without a dot, the
-  // name alone would match unrelated words.
-  configKeys: (flag) =>
-    flag.includes(".")
-      ? [...new Set([flag.replace(/-/g, ""), flag.replace(/-/g, "_")])].map((s) => s.replace(/\./g, "_").toUpperCase())
-      : [],
+  configKeys: springSpellings,
   flow: javaFlow,
   defaultCommands: (ctx) => javaCommands(ctx.root, process.platform),
   unusedDiagnostics: () => ({ skipped: "javac reports no unused code" }),

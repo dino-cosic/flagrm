@@ -214,6 +214,8 @@ describe("telling whether a changed file declares tests", () => {
     ["tests/ATest.java", big("class ATest "), 0],
     ["tests/BTest.java", `class ${big("Test")} extends`, 1],
     ["tests/CTest.java", `${big("\n")}@Test void a() {}`, 1],
+    ["tests/DTest.java", `@${big("a.")}`, 0],
+    ["tests/ETest.java", big("@ void test("), 0],
   ])("stays linear on %s", (rel, text, warned) => {
     expect(warnings(rel, text)).toBe(warned);
   });

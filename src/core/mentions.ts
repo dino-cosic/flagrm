@@ -135,9 +135,10 @@ export function findIdentifiers(
       .sort((a, b) => b.length - a.length)
       .map(toPattern)
       .join("|");
+  // Paths first: inside a string a name doesn't count, but `name=true` there does.
   const branches = [
-    names.length ? `(?<name>${alternation(names, escapeRegExp)})(?![\\w$])` : "",
     configPaths.length ? `(?<path>${alternation(configPaths, caseInsensitivePattern)})(?!(?!__)[\\w$])` : "",
+    names.length ? `(?<name>${alternation(names, escapeRegExp)})(?![\\w$])` : "",
   ].filter(Boolean);
   if (branches.length === 0) return [];
   const pattern = new RegExp(`(?<![\\w$])(?:${branches.join("|")})`, "g");

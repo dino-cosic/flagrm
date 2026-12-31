@@ -33,7 +33,7 @@ describe("registration and defaults", () => {
     expect(ADAPTER_IDS.indexOf("java")).toBeLessThan(ADAPTER_IDS.indexOf("generic"));
     expect(ADAPTER_DEFAULTS.java).toEqual({
       methods: ["isEnabled", "isFeatureEnabled", "boolVariation", "getBooleanValue", "isActive", "isOn"],
-      attributes: ["ConditionalOnProperty"],
+      attributes: ["ConditionalOnProperty", "ConditionalOnBooleanProperty"],
     });
   });
 });

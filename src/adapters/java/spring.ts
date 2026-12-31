@@ -1,6 +1,6 @@
 /**
- * How Spring applications declare and configure flags: `@ConditionalOnProperty`
- * keys, boolean `@Value` placeholders, and boolean settings of `application*`
+ * How Spring applications declare and configure flags: `@ConditionalOnProperty` and
+ * `@ConditionalOnBooleanProperty` keys, boolean `@Value` placeholders, and boolean settings of `application*`
  * and `bootstrap*` files under a features or toggles section.
  */
 

@@ -105,8 +105,8 @@ implementation and on the mocks.
 
 ## Java / Spring
 
-**`@ConditionalOnProperty`.** The ON bean (`havingValue = "true"`, or no
-`havingValue`) stays without the annotation; delete the OFF bean and its tests.
+**`@ConditionalOnProperty`, `@ConditionalOnBooleanProperty`.** The ON bean
+(`havingValue` true, or none) stays without the annotation; delete the OFF bean and its tests.
 
 **`@Value`.** Delete the field or constructor parameter, keep the ON path where
 it was read, and drop the matching argument wherever the class is built.
@@ -114,8 +114,8 @@ it was read, and drop the matching argument wherever the class is built.
 **Enum constant.** Delete it once nothing passes it, and the enum if left empty.
 
 **Config.** Remove the key from every `application*`/`bootstrap*` profile, `.env`
-and compose files (`FEATURES_NEWCHECKOUT`), and search for `${features.…}`
-placeholders: `verify` doesn't see those. Mockito stubs of the flag go too.
+and compose files (`FEATURES_NEWCHECKOUT`), `${features.…}` placeholders and
+test `properties`; search Dockerfiles yourself. Mockito stubs of the flag go too.
 
 ## Any stack
 

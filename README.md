@@ -334,7 +334,7 @@ path. `build` and `test` are resolved one at a time:
 | `timeout` | Seconds after which a build or test command fails, for example a test runner left in watch mode. No limit by default; `doctor` warns when a project with a test command has none |
 | `globs` | Globs (relative to `path`) of the files to scan for flags, replacing the adapter's default language globs |
 | `methods` | Method names that evaluate a flag (`isEnabled`, `IsEnabledAsync`, ...), replacing the adapter's defaults |
-| `attributes` | .NET attributes or Java annotations that gate code on a flag, replacing the defaults (`FeatureGate` and `Feature` in .NET, `ConditionalOnProperty` in Java) |
+| `attributes` | .NET attributes or Java annotations that gate code on a flag, replacing the defaults (`FeatureGate` and `Feature` in .NET, `ConditionalOnProperty` and `ConditionalOnBooleanProperty` in Java) |
 | `tools` | The AI coding tools whose files `init` and `update` manage (`claude-code`, `copilot`, `codex`) |
 | `include` | Extra globs (relative to each project's path) to scan, on top of the language globs, such as `**/*.razor.cs` |
 | `exclude` | Paths that don't count as part of a removal |
@@ -464,20 +464,21 @@ it has one.
 | `testResults` | `**/target/surefire-reports/TEST-*.xml` | `**/build/test-results/test/*.xml` |
 
 Besides flags passed to `isEnabled`, `boolVariation` and the like, flagrm finds
-members of enums named like a flag, feature or toggle, `@ConditionalOnProperty`
+members of enums named like a flag, feature or toggle, `@ConditionalOnProperty` and `@ConditionalOnBooleanProperty`
 keys, boolean `@Value` placeholders, and boolean settings of `application*` and
 `bootstrap*` files under a `features`, `feature-flags` or `toggles` section.
-`FEATURES_NEWCHECKOUT` and `FEATURES_NEW_CHECKOUT` count as
-`features.new-checkout`.
+`leftovers` also fails on the flag under Spring's other spellings:
+`FEATURES_NEWCHECKOUT` and `FEATURES_NEW_CHECKOUT`, `features.newCheckout` in a
+configuration file, and inside a longer string `${features.new-checkout}` (also
+with `:true` or `:false`) or `features.new-checkout=true` (or `=false`).
 
 Known limits:
 
 - `javac` reports no unused code, so `dead-code` is `skipped` unless a
   declaration is left without references, which warns.
-- `leftovers` does not see a `${features.new-checkout}` placeholder inside
-  another string (`@ConditionalOnExpression`, SpEL, XML, a Kotlin `@Value`),
-  a relaxed spelling such as `features.newCheckout`, or an `ENV` line in a
-  Dockerfile. Search for these yourself.
+- `leftovers` does not see an `ENV` line in a Dockerfile, or a placeholder with
+  another default, such as `${features.new-checkout:${OTHER}}`. Search for
+  these yourself.
 - In nested YAML, keys outside the sections above are neither listed nor
   reported as leftovers.
 - `@ConfigurationProperties` fields and their getters are not followed.

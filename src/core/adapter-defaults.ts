@@ -49,7 +49,7 @@ export const ADAPTER_DEFAULTS: Record<AdapterId, { methods: string[]; attributes
   },
   java: {
     methods: ["isEnabled", "isFeatureEnabled", "boolVariation", "getBooleanValue", "isActive", "isOn"],
-    attributes: ["ConditionalOnProperty"],
+    attributes: ["ConditionalOnProperty", "ConditionalOnBooleanProperty"],
   },
   generic: {
     methods: [...new Set([...DEFAULT_FRONTEND_METHODS, ...DEFAULT_BACKEND_METHODS])],

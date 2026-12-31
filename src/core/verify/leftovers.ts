@@ -7,7 +7,7 @@ import { FEATURE_MANAGEMENT_SECTION } from "../discover.js";
 import { camelKey } from "../flag-words.js";
 import { discoverCandidates } from "../inventory.js";
 import { findIdentifiers, findMentions } from "../mentions.js";
-import type { CheckFinding, CheckResult, FlagCandidateSource } from "../types.js";
+import type { CheckFinding, CheckResult, FlagCandidate, FlagCandidateSource } from "../types.js";
 import { relativePath } from "../util.js";
 import { checkResult, configFindings, plural, type VerifyContext } from "./context.js";
 import { deletedTextFindings } from "./deleted-text.js";
@@ -82,8 +82,15 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
   // it is this flag's when spelled like it, unless it could be another flag's too.
   const key = camelKey(v.flag);
   const shared = candidates.some((c) => !c.camelCased && c.flag !== v.flag && camelKey(c.flag) === key);
+  // A setting under another spelling of the same property (`newCheckout` for `new-checkout`), where the
+  // project's adapter says both bind alike.
+  const sameProperty = (c: FlagCandidate) => {
+    const adapter = v.projects.find((p) => p.ctx.name === c.project)?.adapter;
+    const own = new Set(adapter?.configKeys?.(v.flag));
+    return c.source === "config" && (adapter?.configKeys?.(c.flag).some((key) => own.has(key)) ?? false);
+  };
   for (const c of candidates) {
-    if (c.flag !== v.flag && !(c.camelCased && c.flag === key && !shared)) continue;
+    if (c.flag !== v.flag && !sameProperty(c) && !(c.camelCased && c.flag === key && !shared)) continue;
     const message = c.camelCased ? `still reads ${key} from a flag object` : `${STILL[c.source]} ${c.symbol ?? c.flag}`;
     add({ severity: "fail", project: c.project, file: c.file, line: c.line, message });
   }
