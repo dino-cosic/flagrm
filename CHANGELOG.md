@@ -16,6 +16,10 @@ contain breaking changes.
   files, Spring's other spellings of a flag in `leftovers`, and the value
   followed through Java code. `javac` reports no unused code, so `dead-code`
   says `skipped`. The README lists the limits.
+- A `python` adapter. `init` detects Python projects, which get the project's
+  own mypy, pyright or ty as `build`, pytest with results compared by name,
+  unused imports and variables from the project's Ruff, flags from calls and
+  flags classes, and value flow through variables, wrappers and properties.
 
 ## [1.3.0] - 2027-01-01
 

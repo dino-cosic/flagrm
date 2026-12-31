@@ -4,7 +4,7 @@ description: >
   Use when the user asks to remove, retire, deprecate or clean up a feature flag
   or feature toggle, says a flag is fully rolled out, or runs /flagrm-remove <flag>,
   in a repository with a flagrm.config.yaml. Works for Angular, .NET, React,
-  Node, Go, Java/Spring and other stacks: IFeatureManager, [FeatureGate], appsettings FeatureManagement,
+  Node, Go, Java/Spring, Python and other stacks: IFeatureManager, [FeatureGate], appsettings FeatureManagement,
   LaunchDarkly-style calls, flags objects, enums, signals, *ngIf/@if templates.
 ---
 

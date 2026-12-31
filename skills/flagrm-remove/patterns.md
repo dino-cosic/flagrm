@@ -118,6 +118,22 @@ it was read, and drop the matching argument wherever the class is built.
 and compose files (`FEATURES_NEWCHECKOUT`), `${features.…}` placeholders and
 test `properties`; search Dockerfiles yourself. Mockito stubs of the flag go too.
 
+## Python
+
+**Early return.** As in C#: `if flags.is_enabled("new-checkout"): return new()`
+keeps `return new()`; delete the lines after the `if`.
+
+**Decorator gate.** `@flag_required("new-checkout")` (or `@waffle_flag(...)`):
+remove the decorator; a view that only served the OFF case goes too.
+
+**Property or function.** `def new_checkout_on(self): return ...` is the flag:
+record it, replace each read with `True`, delete it.
+
+**Template.** `{% if %}` or `{% flag "new-checkout" %}` keeps the ON block.
+
+**Tests.** `parametrize("enabled", [True, False])` loses the `False` row;
+`mock.patch` of the flag goes, and so does a test that patched it to `False`.
+
 ## Any stack
 
 **Flag passed as a parameter.**

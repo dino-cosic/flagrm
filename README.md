@@ -31,6 +31,7 @@ deterministic definition of "done":
 Angular, .NET, React and Node projects work out of the box, and so do [Go](#go)
 modules and [Java](#java-and-spring) (Maven, Gradle, Spring) projects. Any other
 stack works through the generic adapter.
+[Python](#python) projects work out of the box too.
 
 > **Status:** flagrm follows semantic versioning from 1.0. See
 > [Versioning](#versioning) for what a minor release won't break.
@@ -498,6 +499,34 @@ Known limits:
 
 A project that already uses `generic` can switch by changing `adapter`. Do that
 between removals: the two name tests differently.
+
+### Python
+
+`init` writes a `python` project for the topmost `pyproject.toml`, `setup.py`,
+`setup.cfg` or `requirements.txt` with Python code beside it, in `src/` or in a
+package below.
+
+- **Commands** run through the project's environment: `uv run --frozen`,
+  `poetry run`, `pipenv run`, the `.venv` or `venv` Python, else `python3 -m`
+  (`python -m` on Windows).
+- **`build`** is the type checker the project configures: `mypy`, `pyright` or
+  `ty check`. **`test`** is pytest, with results compared by test name.
+- **Unused imports and variables** in changed files come from the project's own
+  Ruff. flagrm doesn't install it, and `dead-code` is `skipped` without it.
+- **Flags** are read from evaluation calls (`is_enabled`, `variation`,
+  `flag_is_active`, ...), positional or keyword, and from string members of a
+  class named like `Flags`, `Features` or `Toggles`.
+
+If the type checker already fails, set `build: false` and put it under `lint`,
+which only fails on new error lines.
+
+Known limits:
+
+- Without a type checker there is no build check: a call to deleted code only
+  fails if a test runs it. mypy also skips functions without annotations unless
+  `check_untyped_defs` or `strict` is set, and `doctor` says so.
+- A flag passed on as a parameter is not followed.
+- Django's own test runner needs a `test` command of your own.
 
 ### LaunchDarkly
 
