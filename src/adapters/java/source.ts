@@ -1,10 +1,15 @@
 /** Small lexical helpers over Java source. */
 
 import { computeLexicalMask, LEX_CODE, LEX_COMMENT } from "../../core/scan.js";
-import { matchBracket } from "../../core/text-utils.js";
+import { bracketPairs } from "../../core/text-utils.js";
+
+/** Longer argument lists aren't a flag's; reading each of many nested ones would be quadratic. */
+const MAX_ARGUMENTS = 10_000;
 
 export interface JavaSource {
   text: string;
+  /** LEX_* classes. */
+  mask: Uint8Array;
   /** 1 where the character is code. */
   code: Uint8Array;
   /** The code alone: comments and literals are spaces, so nothing in them is read as Java. */
@@ -16,7 +21,7 @@ export function javaSource(text: string): JavaSource {
   const code = mask.map((c) => (c === LEX_CODE ? 1 : 0));
   let plain = "";
   for (let i = 0; i < text.length; i++) plain += code[i] || text[i] === "\n" ? text[i] : " ";
-  return { text, code, plain };
+  return { text, mask, code, plain };
 }
 
 export interface Annotation {
@@ -29,24 +34,26 @@ export interface Annotation {
 }
 
 /** Every use of the annotations `names`, qualified or not, that has arguments. */
-export function annotations({ text, code }: JavaSource, names: string[]): Annotation[] {
+export function annotations({ text, mask, code }: JavaSource, names: string[]): Annotation[] {
   if (names.length === 0) return [];
-  const mask = computeLexicalMask(text, "slash");
+  const pairs = bracketPairs(text, code);
   const escaped = names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   const out: Annotation[] = [];
   for (const m of text.matchAll(new RegExp(`@\\s*(?:[\\w$]+\\s*\\.\\s*)*(?:${escaped})\\s*\\(`, "g"))) {
     if (!code[m.index]) continue;
     const open = m.index + m[0].length - 1;
-    const close = matchBracket(text, code, open, "(", ")");
-    if (close === -1) continue;
+    const close = pairs[open];
+    if (close === -1 || close - open > MAX_ARGUMENTS) continue;
     const args = new Map<string, string>();
     let depth = 0;
     let part = "";
     for (let i = open + 1; i <= close; i++) {
       const c = code[i] ? text[i] : "";
       if (i === close || (c === "," && depth === 0)) {
-        const [, key, value] = /^\s*(?:([\w$]+)\s*=(?!=))?\s*([\s\S]*?)\s*$/.exec(part) as RegExpExecArray;
-        if (value) args.set(key ?? "value", value);
+        const argument = part.trim();
+        const named = /^([\w$]+)\s*=(?!=)/.exec(argument);
+        const value = argument.slice(named?.[0].length ?? 0).trim();
+        if (value) args.set(named?.[1] ?? "value", value);
         part = "";
         continue;
       }

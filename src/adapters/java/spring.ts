@@ -15,7 +15,12 @@ const SECTION = /^(features?|feature-?flags?|toggles?)$/i;
 const BOOLEAN = /^(?:true|false|on|off|yes|no)$/i;
 const PLACEHOLDER = /^\$\{([^:{}]+)(?::([\s\S]*))?\}$/;
 /** Far more settings than a real file has; aliases of aliases double with every level. */
-const MAX_SETTINGS = 50_000;
+const MAX_SETTINGS = 10_000;
+/** No Spring file is this long, and the parser takes seconds on a broken one: its lines alone are read. */
+const MAX_PARSED = 200_000;
+
+/** How far past an annotation its field or parameter is looked for. */
+const DECLARATION_WITHIN = 500;
 
 /** A `@Value` whose whole string is one placeholder. */
 export interface ValuePlaceholder {
@@ -37,7 +42,7 @@ export function valuePlaceholders(source: JavaSource): ValuePlaceholder[] {
     const value = literal(a.args.get("value") ?? "");
     const [, key, fallback] = (value !== undefined && PLACEHOLDER.exec(value)) || [];
     if (!key) continue;
-    const [, type, name] = DECLARED.exec(source.plain.slice(a.end)) ?? [];
+    const [, type, name] = DECLARED.exec(source.plain.slice(a.end, a.end + DECLARATION_WITHIN)) ?? [];
     const isBoolean = /^(?:(?:java\.lang\.)?Boolean|boolean)$/.test(type ?? "") || BOOLEAN.test(fallback?.trim() ?? "");
     out.push({ key: key.trim(), isBoolean, name, index: a.index });
   }
@@ -120,10 +125,13 @@ function properties(text: string): Setting[] {
  * too far to walk.
  */
 function yaml(text: string): Setting[] {
+  if (text.length > MAX_PARSED) return yamlLines(text);
   const out: Setting[] = [];
   let broken = false;
   try {
-    for (const doc of parseAllDocuments(text, { version: "1.1" }) as Document[]) {
+    // Both options off keep a large or broken file quick: each is quadratic. A repeated key is listed twice.
+    const options = { version: "1.1", uniqueKeys: false, prettyErrors: false } as const;
+    for (const doc of parseAllDocuments(text, options) as Document[]) {
       broken ||= doc.errors.length > 0;
       const budget = { left: MAX_SETTINGS };
       walk(doc, doc.contents, [], out, new Set(), budget);

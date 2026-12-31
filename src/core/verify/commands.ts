@@ -527,7 +527,7 @@ export function testFileRan(file: string, root: string, names: string[]): boolea
   const describe = /\b(?:describe|suite|context)(?:\.\w+)?\s*\(\s*(["'`])((?:(?!\1).)+)\1/.exec(text)?.[2];
   if (describe) keys.push(describe);
   for (const m of text.matchAll(/\bfunc (Test\w+)|\bdef (test_\w+)/g)) keys.push(m[1] ?? m[2]);
-  const ns = /^\s*(?:namespace|package)\s+([\w.]+)/m.exec(text)?.[1];
+  const ns = /^[^\S\n]*(?:namespace|package)\s+([\w.]+)/m.exec(text)?.[1];
   const qualified = ns ? `${ns}.${base}` : base;
   // Surefire and Gradle name a `@Nested` class `CartTest$Off`.
   const end = path.extname(file) === ".java" ? "./\\\\ $" : "./\\\\ ";

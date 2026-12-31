@@ -324,6 +324,8 @@ function csTests(text: string): string[] {
   });
 }
 
+const MAX_NESTED = 20;
+
 /** JUnit annotations that make a method a test. */
 const JAVA_TEST = /^(?:Test|ParameterizedTest|RepeatedTest)$/;
 
@@ -345,8 +347,9 @@ function javaTests(text: string): string[] {
   const pkg = /^[^\S\n]*package\s+([\w.]+)\s*;/m.exec(plain)?.[1];
   const pairs = bracketPairs(plain, code);
   const out: string[] = [];
-  /** One entry per open brace: the type it opens, if any. */
-  const open: Array<string | undefined> = [];
+  /** One entry per open brace: whether it opens a type, whose name is then in `classes`. */
+  const open: boolean[] = [];
+  const classes: string[] = [];
   let type: string | undefined;
   let test = false;
   const tokens = new RegExp(JAVA_TOKEN);
@@ -362,13 +365,15 @@ function javaTests(text: string): string[] {
       }
     } else if (declared) type = declared;
     else if (method) {
-      if (!test) continue;
-      const classes = open.filter(Boolean).join("$");
-      out.push(`${pkg ? `${pkg}.` : ""}${classes}${JUNIT_SEPARATOR}${method}`);
+      // No real test sits this deep, and each would copy every name above it.
+      if (!test || classes.length > MAX_NESTED) continue;
+      out.push(`${pkg ? `${pkg}.` : ""}${classes.join("$")}${JUNIT_SEPARATOR}${method}`);
       test = false;
     } else {
-      if (token === "{") open.push(type);
-      else if (token === "}") open.pop();
+      if (token === "{") {
+        open.push(type !== undefined);
+        if (type !== undefined) classes.push(type);
+      } else if (token === "}" && open.pop()) classes.pop();
       type = undefined;
       test = false;
     }
