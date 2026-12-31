@@ -10,7 +10,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { flagWords, words } from "../flag-words.js";
 import { fileAt } from "../git.js";
-import { computeCodeMask, computeCommentMask, escapeRegExp, isTestPath } from "../scan.js";
+import { memo } from "../memo.js";
+import { computeCommentMask, computeLexicalMask, escapeRegExp, isTestPath, LEX_CODE, LEX_STRING } from "../scan.js";
+import { bracketPairs, lineLiterals, literalReader } from "../text-utils.js";
 import type { RecordedName } from "../types.js";
 import { commentedOut, removedDeclaration, type TestLocation } from "./test-declarations.js";
 import { JUNIT_SEPARATOR, testKey } from "./test-results.js";
@@ -182,17 +184,37 @@ function jsDeclarationRemoved(name: string, file: ChangedTestFile): boolean {
     if (file.rel !== titles[0] && !file.rel.endsWith(`/${titles[0]}`)) return false;
     titles.shift();
   }
+  const { before, now } = jsIndex(file);
   const wanted = titles.join(JUNIT_SEPARATOR);
-  const declared = (text: string) => jsTests(text).filter((t) => unescapeQuotes(t) === wanted).length;
-  const spelled = (text: string) => {
-    const code = computeCommentMask(text);
-    return [...text.matchAll(/(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/g)].filter(
-      (m) => code[m.index] && unescapeQuotes(m[2]) === titles[titles.length - 1],
-    ).length;
-  };
-  const now = file.now ?? "";
-  return declared(now) < declared(file.before) && spelled(now) < spelled(file.before);
+  const last = titles[titles.length - 1];
+  const fewerNow = (of: (side: JsIndex) => Map<string, number>, key: string) =>
+    (of(now).get(key) ?? 0) < (of(before).get(key) ?? 0);
+  return fewerNow((side) => side.declared, wanted) && fewerNow((side) => side.spelled, last);
 }
+
+/** How often a file declares each test and spells each string outside comments. */
+interface JsIndex {
+  declared: Map<string, number>;
+  spelled: Map<string, number>;
+}
+
+const tally = (values: string[]) => {
+  const out = new Map<string, number>();
+  for (const value of values) out.set(value, (out.get(value) ?? 0) + 1);
+  return out;
+};
+
+const jsIndex = memo((file: ChangedTestFile) => {
+  const index = (text: string): JsIndex => {
+    const code = computeCommentMask(text);
+    const strings = [...lineLiterals(text)].filter((l) => code[l.index]);
+    return {
+      declared: tally(jsTests(text).map(unescapeQuotes)),
+      spelled: tally(strings.map((l) => unescapeQuotes(l.content))),
+    };
+  };
+  return { before: index(file.before), now: index(file.now ?? "") };
+});
 
 /** xUnit (`InlineData`, `[Bit]AutoData(...)` with values), NUnit and MSTest attributes that each add a data row. */
 const DATA_ROW = /\b(?:\w*InlineData|\w*AutoData|TestCase|DataRow)\s*\(/g;
@@ -220,22 +242,77 @@ function dataRows(text: string, own: string, junit: boolean): number {
 
 // --- declarations ----------------------------------------------------------------
 
-const JS_TEST =
-  /(?<![\w$.])(describe|fdescribe|xdescribe|context|suite|it|fit|xit|test)(?:\s*\.\s*(?:concurrent|sequential|shuffle|fails|failing|only|skip|todo|(?:each|for)\s*(?:\([\s\S]*?\)|`[\s\S]*?`)|(?:skipIf|runIf)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)))*\s*\(\s*(['"`])((?:\\.|(?!\2)[^\\])*)\2/g;
+const JS_CALL = /(?<![\w$.])(?:describe|fdescribe|xdescribe|context|suite|it|fit|xit|test)/g;
+const SPACE = /\s*/y;
+const WORD = /[\w$]*/y;
+/** Modifiers between a call's name and its title: plain, with a table of rows, or with a condition. */
+const PLAIN_MODIFIERS = new Set(["concurrent", "sequential", "shuffle", "fails", "failing", "only", "skip", "todo"]);
+const ROW_MODIFIERS = new Set(["each", "for"]);
+const CONDITION_MODIFIERS = new Set(["skipIf", "runIf"]);
+
+/** The sticky pattern's match at `at`, empty when there is none. */
+function read(pattern: RegExp, text: string, at: number): string {
+  pattern.lastIndex = at;
+  return pattern.exec(text)?.[0] ?? "";
+}
+
+/**
+ * The `describe`, `it` and `test` calls with a literal title, comments and
+ * strings left out. The modifiers are walked one by one, argument lists by
+ * their matching bracket: a regex that looks for the title past them
+ * backtracks exponentially.
+ */
+function* jsCalls(text: string, mask: Uint8Array, code: Uint8Array) {
+  const pairs = bracketPairs(text, code);
+  const literal = literalReader(text, "any");
+  const skip = (at: number) => at + read(SPACE, text, at).length;
+  /** After the argument list opening at `at`; undefined when there is none or it is unbalanced. */
+  const afterList = (at: number) => (text[at] === "(" && pairs[at] > at ? pairs[at] + 1 : undefined);
+  const afterTemplate = (at: number) => {
+    let end = at + 1;
+    while (end < text.length && mask[end] === LEX_STRING) end++;
+    return text[end - 1] === "`" && end > at + 1 ? end : undefined;
+  };
+  /** After the modifier whose name starts at `at`. */
+  const afterModifier = (at: number) => {
+    const word = read(WORD, text, at);
+    const end = at + word.length;
+    if (PLAIN_MODIFIERS.has(word)) return end;
+    const args = skip(end);
+    if (CONDITION_MODIFIERS.has(word)) return afterList(args);
+    if (!ROW_MODIFIERS.has(word)) return undefined;
+    return text[args] === "`" ? afterTemplate(args) : afterList(args);
+  };
+
+  let done = 0;
+  for (const m of text.matchAll(JS_CALL)) {
+    if (m.index < done || !code[m.index]) continue;
+    let at: number | undefined = skip(m.index + m[0].length);
+    while (at !== undefined && text[at] === ".") {
+      const end = afterModifier(skip(at + 1));
+      at = end === undefined ? undefined : skip(end);
+    }
+    if (at === undefined || text[at] !== "(") continue;
+    const title = literal(skip(at + 1));
+    if (!title) continue;
+    done = title.end;
+    yield { call: m[0], index: m.index, title: title.content };
+  }
+}
 
 /** `it`/`test` titles prefixed with the titles of the `describe` blocks around them (by brace depth over code). */
 export function jsTests(text: string): string[] {
-  const code = computeCodeMask(text);
+  const mask = computeLexicalMask(text, "slash");
+  const code = mask.map((c) => (c === LEX_CODE ? 1 : 0));
   const out: string[] = [];
   const open: Array<{ title: string; depth: number }> = [];
   let depth = 0;
   let pos = 0;
-  for (const m of text.matchAll(JS_TEST)) {
-    if (!code[m.index]) continue;
+  for (const m of jsCalls(text, mask, code)) {
     for (; pos < m.index; pos++) if (code[pos]) depth += text[pos] === "{" ? 1 : text[pos] === "}" ? -1 : 0;
     while (open.length && open[open.length - 1].depth >= depth) open.pop();
-    if (/describe|context|suite/.test(m[1])) open.push({ title: m[3], depth });
-    else out.push([...open.map((d) => d.title), m[3]].join(JUNIT_SEPARATOR));
+    if (/describe|context|suite/.test(m.call)) open.push({ title: m.title, depth });
+    else out.push([...open.map((d) => d.title), m.title].join(JUNIT_SEPARATOR));
   }
   return out;
 }

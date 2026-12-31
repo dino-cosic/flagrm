@@ -410,17 +410,41 @@ const NOT_CODE =
   /(?:^|[/\\])\.[^/\\]*$|\.(?:json[c5]?|ya?ml|toml|ini|cfg|conf|config|properties|env|xml|xsd|xslt?|html?|s?css|sass|less|mdx?|markdown|txt|rst|adoc|csv|tsv|dat|snap|golden|approved|har|log|lock|resx|settings|csproj|fsproj|vbproj|sln|slnx|props|targets|graphql|jinja2?|j2|tmpl|png|jpe?g|gif|svg|webp|ico|bmp|pdf|zip|gz|jar|bin|wasm|parquet|xlsx|docx|pem|crt|key|cer|pfx)$/i;
 
 /** Go and Python tests are recognizably declared; a file there without one (`conftest.py`) only helps others. */
-const TEST_DECLARATION: Record<string, RegExp> = {
-  ".go": /^func\s+(?:\([^)]*\)\s*)?(?:Test|Fuzz|Example)\w*\s*\(/m,
+const TEST_DECLARATION: Record<string, (text: string) => boolean> = {
+  ".go": (text) => /^func\s+(?:\([^()]*\)\s*)?(?:Test|Fuzz|Example)\w*\s*\(/m.test(text),
   // A test class may only inherit its tests.
-  ".py": /^\s*(?:async\s+)?def\s+test\w*\s*\(|^class\s+(?:\w*Test\w*\s*\([^)]+\)|\w+\s*\([^)]*Test[^)]*\))\s*:/m,
+  ".py": (text) => /^[^\S\n]*(?:async\s+)?def\s+test\w*\s*\(/m.test(text) || declaresTestClass(text),
 };
+
+/**
+ * `class X(…):` where `X` or a base is named like a test. The bases end at the
+ * first `)`, which many unfinished classes can share, so it is read once.
+ */
+function declaresTestClass(text: string): boolean {
+  const colon = /\s*:/y;
+  let close = -1;
+  /** Where the last "Test" in the bases before `close` starts; -1 when none, undefined when no `:` follows. */
+  let lastTest: number | undefined;
+  for (const m of text.matchAll(/^class\s+(\w+)\s*\(/gm)) {
+    const open = m.index + m[0].length;
+    if (close < open) {
+      close = text.indexOf(")", open);
+      if (close === -1) return false;
+      colon.lastIndex = close + 1;
+      const test = text.slice(open, close).lastIndexOf("Test");
+      lastTest = colon.test(text) ? (test === -1 ? -1 : open + test) : undefined;
+    }
+    if (lastTest === undefined) continue;
+    if ((m[1].includes("Test") && close > open) || lastTest >= open) return true;
+  }
+  return false;
+}
 
 /** Whether "none of its tests ran" can be said about a changed file in a test folder. */
 function declaresTests(file: string): boolean {
   if (!SPEC_FILE.test(file) && NOT_CODE.test(file)) return false;
   const declaration = TEST_DECLARATION[path.extname(file)];
-  return !declaration || declaration.test(fs.readFileSync(file, "utf8"));
+  return !declaration || declaration(fs.readFileSync(file, "utf8"));
 }
 
 /**

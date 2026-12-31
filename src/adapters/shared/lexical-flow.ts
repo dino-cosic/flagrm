@@ -8,6 +8,7 @@
 
 import path from "node:path";
 import type { FlagFlow, FlagRef, ProjectContext } from "../../core/adapter.js";
+import { memo } from "../../core/memo.js";
 import {
   commentSyntax,
   computeLexicalMask,
@@ -18,7 +19,7 @@ import {
   methodNamePattern,
 } from "../../core/scan.js";
 import { SourceText } from "../../core/source-text.js";
-import { matchBracket } from "../../core/text-utils.js";
+import { bracketPairs } from "../../core/text-utils.js";
 import type { FlagFlowName } from "../../core/types.js";
 
 export interface FlowFile {
@@ -50,15 +51,24 @@ export interface FlowLanguage {
 }
 
 interface Source extends FlowFile {
-  /** 1 where the character is code, for {@link matchBracket}. */
+  /** 1 where the character is code. */
   code: Uint8Array;
+  /** {@link bracketPairs} of the code. */
+  pairs: Int32Array;
+  /** Where each receiver chain starts, by the offsets passed on the way. */
+  receivers: Map<number, number>;
 }
 
 /** A call that evaluates a flag: of a configured method, or of a wrapper found earlier. */
 interface Evaluator {
-  pattern: RegExp;
-  /** The flag the call evaluates, from its arguments and receiver; fixed for a wrapper. */
-  flagOf(args: string[], receiver: string): string | undefined;
+  /** The calls in a file, each match ending at its `(`. */
+  calls(file: Source): Iterable<RegExpExecArray>;
+  /**
+   * The flag the call evaluates, from its arguments and receiver; fixed for a
+   * wrapper. `receiver` reads it as written, without spaces, when it is at most
+   * `max` characters long.
+   */
+  flagOf(args: string[], receiver: (max: number) => string | undefined): string | undefined;
 }
 
 type FlagMatcher = (text: string) => string | undefined;
@@ -67,41 +77,46 @@ export function lexicalFlow(ctx: ProjectContext, flags: FlagRef[], language: Flo
   const files = readSources(ctx, language);
   const methods = ctx.project.methods;
   const names: FlagFlowName[] = [];
+  const added = new Set<string>();
   const add = (name: Omit<FlagFlowName, "project">) => {
     // A wrapper named like an evaluation method would match every evaluation.
     if (methods.includes(name.name)) return;
-    const same = (n: FlagFlowName) =>
-      n.flag === name.flag && n.name === name.name && n.kind === name.kind && n.file === name.file;
-    if (!names.some(same)) names.push({ ...name, project: ctx.name });
+    const key = JSON.stringify([name.flag, name.name, name.kind, name.file]);
+    if (added.has(key)) return;
+    added.add(key);
+    names.push({ ...name, project: ctx.name });
   };
+  let declared: Map<string, number> | undefined;
 
   const flagOf = flagMatcher(flags);
   // A receiver only counts as written: a longer or qualified name may be something else, and a
   // wrong name would be recorded in the baseline.
-  const aliasOf = (receiver: string) => {
-    const name = receiver.replace(/\s+/g, "");
-    return flags.find((f) => f.aliases.includes(name))?.flag;
-  };
+  const longestAlias = Math.max(0, ...flags.flatMap((f) => f.aliases.map((a) => a.length)));
+  const aliasOf = (receiver: string | undefined) =>
+    receiver === undefined ? undefined : flags.find((f) => f.aliases.includes(receiver))?.flag;
+  const evaluation = new RegExp(`(?<![\\w$])(?:${methods.map(methodNamePattern).join("|")})\\s*\\(`, "g");
   let evaluators: Evaluator[] = methods.length
     ? [
         {
-          pattern: new RegExp(`(?<![\\w$])(?:${methods.map(methodNamePattern).join("|")})\\s*\\(`, "g"),
+          calls: (f) => f.text.matchAll(evaluation),
           // `Features.NEW_CHECKOUT.isActive()` has no argument: the receiver is the flag.
-          flagOf: (args, receiver) => (args.length ? args.map(flagOf).find(Boolean) : aliasOf(receiver)),
+          flagOf: (args, receiver) => (args.length ? args.map(flagOf).find(Boolean) : aliasOf(receiver(longestAlias))),
         },
       ]
     : [];
   // Pass 1: the eval calls. Pass 2: calls of the wrappers pass 1 found.
+  const callsByName = memo(byName);
   for (let pass = 0; pass < 2 && evaluators.length; pass++) {
     for (const f of files) for (const evaluator of evaluators) follow(f, evaluator, language, add);
     evaluators = [];
     for (const name of names) {
       if (name.kind !== "method" && name.kind !== "property") continue;
       // Declared twice, a call may reach the other one.
-      if (declarations(files, name.name) > 1) name.ambiguous = true;
+      declared ??= declarations(files);
+      if ((declared.get(name.name) ?? 0) > 1) name.ambiguous = true;
       else if (pass === 0 && name.kind === "method") {
         evaluators.push({
-          pattern: new RegExp(`(?<![\\w$])${escapeRegExp(name.name)}\\s*\\(`, "g"),
+          calls: (f) => callsByName(f).get(name.name) ?? [],
           flagOf: () => name.flag,
         });
       }
@@ -119,7 +134,8 @@ function readSources(ctx: ProjectContext, language: FlowLanguage): Source[] {
     if (text === undefined || isTest) continue;
     const mask = computeLexicalMask(text, commentSyntax(file) ?? "slash");
     const code = mask.map((c) => (c === LEX_CODE ? 1 : 0));
-    out.push({ file, text, mask, code, source: new SourceText(file, text), isTest });
+    const pairs = bracketPairs(text, code);
+    out.push({ file, text, mask, code, pairs, receivers: new Map(), source: new SourceText(file, text), isTest });
   }
   return out;
 }
@@ -136,19 +152,33 @@ function flagMatcher(flags: FlagRef[]): FlagMatcher {
   return (text) => patterns.find((p) => p.pattern.test(text))?.flag;
 }
 
+/** A name before `(`: a call of it, or its declaration. */
+const CALLED = /(?<![\w$])([\p{ID_Continue}$]+)\s*\(/gu;
+
+/** A file's {@link CALLED} matches by name, so that following many wrappers doesn't read it once for each. */
+function byName(f: Source): Map<string, RegExpExecArray[]> {
+  const out = new Map<string, RegExpExecArray[]>();
+  for (const m of f.text.matchAll(CALLED)) {
+    const calls = out.get(m[1]);
+    if (calls) calls.push(m);
+    else out.set(m[1], [m]);
+  }
+  return out;
+}
+
 function follow(
   f: Source,
   evaluator: Evaluator,
   language: FlowLanguage,
   add: (name: Omit<FlagFlowName, "project">) => void,
 ): void {
-  for (const m of f.text.matchAll(evaluator.pattern)) {
+  for (const m of evaluator.calls(f)) {
     if (!f.code[m.index]) continue;
     const open = m.index + m[0].length - 1;
-    const close = matchBracket(f.text, f.code, open, "(", ")");
+    const close = f.pairs[open];
     if (close === -1) continue;
     const callStart = receiverStart(f, m.index);
-    const receiver = withoutComments(f, callStart, m.index).replace(/\s*\??\.\s*$/, "");
+    const receiver = (max: number) => receiverText(f, callStart, m.index, max);
     const flag = evaluator.flagOf(argumentsOf(f, open, close), receiver);
     if (!flag) continue;
     const value = wholeValue(f, callStart, close + 1);
@@ -171,19 +201,39 @@ function withoutComments(f: Source, from: number, to: number): string {
   return out;
 }
 
-/** The arguments between the parentheses, split at their top-level commas, without comments. */
+/** The receiver before the call at `to`, without spaces, comments and the last `.`; undefined when longer than `max`. */
+function receiverText(f: Source, from: number, to: number, max: number): string | undefined {
+  let out = "";
+  // Two more characters for the `?.` that is cut off.
+  for (let i = from; i < to && out.length <= max + 2; i++) {
+    if (f.mask[i] !== LEX_COMMENT && !/\s/.test(f.text[i])) out += f.text[i];
+  }
+  const receiver = out.replace(/\??\.$/, "");
+  return receiver.length > max ? undefined : receiver;
+}
+
+/**
+ * The arguments between the parentheses, split at their top-level commas,
+ * without comments. One that holds a bracket can't name a flag, so it isn't
+ * copied: nested calls would copy each other over and over.
+ */
 function argumentsOf(f: Source, open: number, close: number): string[] {
   const out: string[] = [];
   let depth = 0;
   let start = open + 1;
+  let compound = false;
   for (let i = start; i <= close; i++) {
     const c = f.code[i] ? f.text[i] : "";
     if (i === close || (c === "," && depth === 0)) {
-      const argument = withoutComments(f, start, i).trim();
+      const argument = compound ? "()" : withoutComments(f, start, i).trim();
       if (argument) out.push(argument);
       start = i + 1;
-    } else if (c && "([{".includes(c)) depth++;
-    else if (c && ")]}".includes(c)) depth--;
+      compound = false;
+    } else if (c && "([{".includes(c)) {
+      compound = true;
+      if (f.pairs[i] > i && f.pairs[i] < close) i = f.pairs[i];
+      else depth++;
+    } else if (c && ")]}".includes(c)) depth--;
   }
   return out;
 }
@@ -209,22 +259,23 @@ function skipForward(f: Source, index: number): { at: number; newline: boolean }
 /** Where the receiver chain of a call at `index` starts (`this.client().isOn(` → `this`). */
 function receiverStart(f: Source, index: number): number {
   let start = index;
+  const passed: number[] = [];
+  const found = (at: number) => {
+    for (const offset of passed) f.receivers.set(offset, at);
+    return at;
+  };
   for (;;) {
+    const known = f.receivers.get(start);
+    if (known !== undefined) return found(known);
+    passed.push(start);
     let i = skipBack(f, start);
-    if (f.text[i - 1] !== ".") return start;
+    if (f.text[i - 1] !== ".") return found(start);
     i--;
     if (f.text[i - 1] === "?") i--;
     i = skipBack(f, i);
     while (f.text[i - 1] === ")" || f.text[i - 1] === "]") {
-      const close = f.text[i - 1];
-      const open = close === ")" ? "(" : "[";
-      let depth = 0;
-      while (i > 0) {
-        i--;
-        if (!f.code[i]) continue;
-        if (f.text[i] === close) depth++;
-        else if (f.text[i] === open && --depth === 0) break;
-      }
+      // A bracket in a comment or string has no pair; one without a match ends the walk.
+      i = Math.max(f.pairs[i - 1], 0);
     }
     while (i > 0 && /[\w$]/.test(f.text[i - 1])) i--;
     start = i;
@@ -276,21 +327,45 @@ const NOT_A_DECLARATION = new Set(
   ),
 );
 
+const SPACE = /\s*/y;
+const RETURN_TYPE = /->|throws\b|[\w*[(]/y;
+
+/** For each offset, the next one holding `;`, `=`, `{`, `}` or `:`; the text's length when none does. */
+const stops = memo((f: Source) => {
+  const out = new Int32Array(f.text.length + 1);
+  out[f.text.length] = f.text.length;
+  for (let i = f.text.length - 1; i >= 0; i--) out[i] = ";={}:".includes(f.text[i]) ? i : out[i + 1];
+  return out;
+});
+
+/** Whether a body follows the parameter list that closes before `at`, or a return type and then one. */
+function hasBody(f: Source, at: number): boolean {
+  SPACE.lastIndex = at;
+  SPACE.exec(f.text);
+  const next = SPACE.lastIndex;
+  if (f.text[next] === "{" || f.text[next] === ":") return true;
+  RETURN_TYPE.lastIndex = next;
+  if (!RETURN_TYPE.test(f.text)) return false;
+  const stop = f.text[stops(f)[RETURN_TYPE.lastIndex]];
+  return stop === "{" || stop === ":";
+}
+
 /**
- * How often `name` is declared with a body: `name(…)` after `func`, `def`, a
- * return type or a receiver, followed by the body or a return type and it.
+ * How often each name is declared with a body: `name(…)` after `func`, `def`,
+ * a return type or a receiver, followed by the body or a return type and it.
+ * Counted for all names at once: a search per name reads every file again.
  */
-function declarations(files: Source[], name: string): number {
-  let count = 0;
+function declarations(files: Source[]): Map<string, number> {
+  const count = new Map<string, number>();
   for (const f of files) {
-    for (const m of f.text.matchAll(new RegExp(`(?<![\\w$.])${escapeRegExp(name)}\\s*\\(`, "g"))) {
-      if (!f.code[m.index]) continue;
-      const before = f.text.slice(Math.max(0, skipBack(f, m.index) - 32), skipBack(f, m.index));
+    for (const m of f.text.matchAll(CALLED)) {
+      if (!f.code[m.index] || f.text[m.index - 1] === ".") continue;
+      const end = skipBack(f, m.index);
+      const before = f.text.slice(Math.max(0, end - 32), end);
       const word = /[\w$]+$/.exec(before)?.[0];
       if (word ? NOT_A_DECLARATION.has(word) : !/[)\]>*]$/.test(before)) continue;
-      const open = m.index + m[0].length - 1;
-      const close = matchBracket(f.text, f.code, open, "(", ")");
-      if (close !== -1 && /^\s*(?:[{:]|(?:->|throws\b|[\w*[(])[^;={}]*[{:])/.test(f.text.slice(close + 1))) count++;
+      const close = f.pairs[m.index + m[0].length - 1];
+      if (close !== -1 && hasBody(f, close + 1)) count.set(m[1], (count.get(m[1]) ?? 0) + 1);
     }
   }
   return count;

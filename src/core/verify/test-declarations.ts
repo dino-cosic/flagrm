@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { globSync } from "tinyglobby";
+import { memo } from "../memo.js";
 import {
   commentSyntax,
   computeLexicalMask,
@@ -19,7 +20,7 @@ import {
   LEX_COMMENT,
   LEX_STRING,
 } from "../scan.js";
-import { matchBracket } from "../text-utils.js";
+import { bracketPairs, lineLiterals } from "../text-utils.js";
 import { type ChangedTestFile, jsTests, unescapeQuotes } from "./removed-tests.js";
 import { JUNIT_SEPARATOR } from "./test-results.js";
 
@@ -37,8 +38,10 @@ interface Code {
   text: string;
   /** LEX_* classes. */
   mask: Uint8Array;
-  /** 1 where the character is code, for {@link matchBracket}. */
+  /** 1 where the character is code. */
   code: Uint8Array;
+  /** {@link bracketPairs} of the code. */
+  pairs: Int32Array;
 }
 
 /** Whether the edit from `before` to `now` (undefined: the file was deleted) removed the test or the row. */
@@ -46,13 +49,13 @@ type Query = (before: Code, now: Code | undefined) => boolean;
 
 /** Whether `file`, a changed `.go`, `.java` or `.py` test file, stopped declaring the test or row named `name`. */
 export function removedDeclaration(owner: string, own: string, file: ChangedTestFile, location: TestLocation): boolean {
-  const before = lex(file.rel, file.before);
+  const { before, now } = lexed(file);
   const query = file.rel.endsWith(".go")
     ? goQuery(owner, own, file.rel, location)
     : file.rel.endsWith(".py")
       ? pythonQuery(owner, own, file.rel, before, location)
       : javaQuery(owner, own, before);
-  return query?.(before, file.now === undefined ? undefined : lex(file.rel, file.now)) ?? false;
+  return query?.(before, now) ?? false;
 }
 
 /** The text of a file's comments, without their markers. */
@@ -62,8 +65,19 @@ function commented({ text, mask }: Code): string {
   return out;
 }
 
-/** How often `text` declares the test `name`, or the method or function of one of its rows. */
-function declarationsOf(file: string, name: string, text: string): number {
+/** The titles of the JavaScript tests a text declares, without the `describe` titles, and how often each. */
+const jsTitles = memo((source: { text: string }) => {
+  const out = new Map<string, number>();
+  for (const test of jsTests(source.text)) {
+    const title = unescapeQuotes(test).split(JUNIT_SEPARATOR).pop() as string;
+    out.set(title, (out.get(title) ?? 0) + 1);
+  }
+  return out;
+});
+
+/** How often `source` declares the test `name`, or the method or function of one of its rows. */
+function declarationsOf(file: string, name: string, source: { text: string }): number {
+  const { text } = source;
   const count = (pattern: RegExp) => text.match(pattern)?.length ?? 0;
   if (file.endsWith(".go")) return count(new RegExp(`\\bfunc\\s+${escapeRegExp(name.split("/")[0])}\\s*\\(`, "g"));
   if (file.endsWith(".py"))
@@ -72,10 +86,33 @@ function declarationsOf(file: string, name: string, text: string): number {
     const method = /^([\w$]+)(?:[({].*)?$/s.exec(name)?.[1];
     // A name only an annotation gives: its display name, or a row of a parameterized test.
     if (!method) return count(/@\s*(?:[\w$]+\.)*(?:DisplayName|ParameterizedTest)\b/g);
-    return count(new RegExp(`[\\w>\\]]\\s+${escapeRegExp(method)}\\s*\\([^)]*\\)\\s*(?:throws[^{};]*)?\\{`, "g"));
+    return javaBodies(text, method);
   }
-  const title = name.split(/ [>›] /).pop() ?? name;
-  return jsTests(text).filter((t) => unescapeQuotes(t).split(JUNIT_SEPARATOR).pop() === title).length;
+  return jsTitles(source).get(name.split(/ [>›] /).pop() ?? name) ?? 0;
+}
+
+/** How often a method `name` is declared with a body. Its parameters end at the first `)`, read once for all. */
+function javaBodies(text: string, name: string): number {
+  const rest = /\s*(?:throws[^{};]*)?\{/y;
+  let count = 0;
+  let close = -1;
+  /** Where the body after `close` opens, undefined when none does. */
+  let body: number | undefined;
+  let done = 0;
+  for (const m of text.matchAll(new RegExp(`[\\w>\\]]\\s+${escapeRegExp(name)}\\s*\\(`, "g"))) {
+    const open = m.index + m[0].length;
+    if (m.index < done) continue;
+    if (close < open) {
+      close = text.indexOf(")", open);
+      if (close === -1) break;
+      rest.lastIndex = close + 1;
+      body = rest.test(text) ? rest.lastIndex : undefined;
+    }
+    if (body === undefined) continue;
+    count++;
+    done = body;
+  }
+  return count;
 }
 
 /**
@@ -84,31 +121,42 @@ function declarationsOf(file: string, name: string, text: string): number {
  */
 export function commentedOut(name: string, file: ChangedTestFile): boolean {
   if (file.now === undefined || !/\.(?:go|py|java|[cm]?[jt]sx?)$/.test(file.rel)) return false;
-  const now = lex(file.rel, file.now);
-  // Comments are read from the text as it is: `lex` blanks them.
-  const raw = file.now.replace(/\r\n/g, "\n");
-  const marks = file.rel.endsWith(".py") ? /^[ \t]*#+[ \t]?/gm : /^[ \t]*(?:\/\/+|\/\*+|\*(?!\/))[ \t]?|\*\//gm;
-  const comments = commented({ ...now, text: raw }).replace(marks, "");
-  if (!declarationsOf(file.rel, name, comments)) return false;
-  return declarationsOf(file.rel, name, now.text) < declarationsOf(file.rel, name, lex(file.rel, file.before).text);
+  const { before, now } = lexed(file);
+  if (!now || !declarationsOf(file.rel, name, comments(file))) return false;
+  return declarationsOf(file.rel, name, now) < declarationsOf(file.rel, name, before);
 }
+
+/** A file now, as its comments alone read. */
+const comments = memo((file: ChangedTestFile) => {
+  const now = lexed(file).now as Code;
+  // Comments are read from the text as it is: `lex` blanks them.
+  const raw = (file.now as string).replace(/\r\n/g, "\n");
+  const marks = file.rel.endsWith(".py") ? /^[ \t]*#+[ \t]?/gm : /^[ \t]*(?:\/\/+|\/\*+|\*(?!\/))[ \t]?|\*\//gm;
+  return { text: commented({ ...now, text: raw }).replace(marks, "") };
+});
+
+/** A changed file, lexed once for all the names looked up in it. */
+const lexed = memo((file: ChangedTestFile) => ({
+  before: lex(file.rel, file.before),
+  now: file.now === undefined ? undefined : lex(file.rel, file.now),
+}));
 
 function lex(file: string, text: string): Code {
   const lf = text.replace(/\r\n/g, "\n");
   const mask = computeLexicalMask(lf, commentSyntax(file) ?? "slash");
   let blanked = "";
   for (let i = 0; i < lf.length; i++) blanked += mask[i] === LEX_COMMENT && lf[i] !== "\n" ? " " : lf[i];
-  return { text: blanked, mask, code: mask.map((c) => (c === LEX_CODE ? 1 : 0)) };
+  const code = mask.map((c) => (c === LEX_CODE ? 1 : 0));
+  return { text: blanked, mask, code, pairs: bracketPairs(blanked, code) };
 }
 
 /** Whether both row counts are known and there are fewer now. */
 const fewer = (was: number | undefined, now: number | undefined) => was !== undefined && now !== undefined && now < was;
 
 /** The content between a bracket at `open` and its match, or undefined when unbalanced. */
-function inside({ text, code }: Code, open: number): { from: number; to: number } | undefined {
-  const pair = text[open] === "(" ? ")" : text[open] === "[" ? "]" : "}";
-  const close = matchBracket(text, code, open, text[open], pair);
-  return close === -1 ? undefined : { from: open + 1, to: close };
+function inside({ pairs }: Code, open: number): { from: number; to: number } | undefined {
+  const close = pairs[open];
+  return close > open ? { from: open + 1, to: close } : undefined;
 }
 
 /** The parts of [from, to) between top-level commas; empty ones left out. */
@@ -154,27 +202,49 @@ function goModule(dir: string): { root: string; name: string } | undefined {
  * deleted some: those below the config root, whichever module they are in, and
  * those of a module that starts above it.
  */
-function goTestDirs(module: string, { root, changed }: TestLocation): string[] {
-  const outside = path.relative(root, module).startsWith("..");
-  const now = (outside ? [root, module] : [root]).flatMap((cwd) =>
+function goTestDirs(module: string, location: TestLocation): string[] {
+  const { root } = location;
+  const above = path.relative(root, module).startsWith("..") ? module : "";
+  const cache = goCache(location).testDirs;
+  const known = cache.get(above);
+  if (known) return known;
+  const now = (above ? [root, above] : [root]).flatMap((cwd) =>
     globSync("**/*_test.go", {
       cwd,
       expandDirectories: false,
       ignore: ["**/vendor/**", "**/testdata/**", "**/node_modules/**"],
     }).map((file) => path.dirname(path.join(cwd, file))),
   );
-  const deleted = changed
+  const deleted = location.changed
     .filter((f) => f.now === undefined && f.rel.endsWith("_test.go") && !/(?:^|\/)(?:vendor|testdata)\//.test(f.rel))
     .map((f) => path.dirname(path.join(root, f.rel)));
-  return [...now, ...deleted];
+  const dirs = [...new Set([...now, ...deleted])];
+  cache.set(above, dirs);
+  return dirs;
+}
+
+/** What one classification reads from disk, read once however many names ask. */
+const goCache = memo((_location: TestLocation) => ({
+  testDirs: new Map<string, string[]>(),
+  modules: new Map<string, { module: ReturnType<typeof goModule> }>(),
+}));
+
+function moduleAt(dir: string, location: TestLocation): ReturnType<typeof goModule> {
+  const cache = goCache(location).modules;
+  let known = cache.get(dir);
+  if (!known) {
+    known = { module: goModule(dir) };
+    cache.set(dir, known);
+  }
+  return known.module;
 }
 
 /** Whether `owner`, less than a full import path, can stand for the package in `dir`. */
-function shortNameOf(owner: string, dir: string, root: string): boolean {
-  const module = goModule(dir);
+function shortNameOf(owner: string, dir: string, location: TestLocation): boolean {
+  const module = moduleAt(dir, location);
   if (owner === ".") return dir === module?.root;
   // A module deleted with its tests has no path left to read but the directory's.
-  const below = path.relative(module?.root ?? root, dir).split(path.sep);
+  const below = path.relative(module?.root ?? location.root, dir).split(path.sep);
   const pkg = [module?.name ?? "", ...below].filter(Boolean).join("/");
   return pkg === owner || pkg.endsWith(`/${owner}`);
 }
@@ -186,14 +256,14 @@ function shortNameOf(owner: string, dir: string, root: string): boolean {
  * no other package with tests, in this module or another, answers to it.
  */
 function namesGoPackage(owner: string, dir: string, location: TestLocation): boolean {
-  const module = goModule(dir);
+  const module = moduleAt(dir, location);
   if (!module) return false;
   if (owner === module.name || owner.startsWith(`${module.name}/`)) {
     return owner === [module.name, ...path.relative(module.root, dir).split(path.sep)].filter(Boolean).join("/");
   }
   return (
-    shortNameOf(owner, dir, location.root) &&
-    goTestDirs(module.root, location).every((other) => other === dir || !shortNameOf(owner, other, location.root))
+    shortNameOf(owner, dir, location) &&
+    goTestDirs(module.root, location).every((other) => other === dir || !shortNameOf(owner, other, location))
   );
 }
 
@@ -211,8 +281,8 @@ function goQuery(owner: string, own: string, rel: string, location: TestLocation
       const open = params ? text.indexOf("{", params.to) : -1;
       const body = open === -1 ? undefined : inside(file, open);
       if (!body) continue;
-      const rows = [...text.slice(body.from, body.to).matchAll(/(["`])((?:\\.|(?!\1)[^\\\n])*)\1/g)].filter(
-        (s) => mask[body.from + s.index] === LEX_STRING && s[2].replace(/\s/g, "_") === row,
+      const rows = [...lineLiterals(text.slice(body.from, body.to), /["`]/g)].filter(
+        (s) => mask[body.from + s.index] === LEX_STRING && s.content.replace(/\s/g, "_") === row,
       ).length;
       return { rows };
     }
@@ -236,7 +306,7 @@ interface Line {
   text: string;
 }
 
-function logicalLines({ text, mask, code }: Code): Line[] {
+const logicalLines = memo(({ text, mask, code }: Code): Line[] => {
   const out: Line[] = [];
   let depth = 0;
   let from = 0;
@@ -251,7 +321,7 @@ function logicalLines({ text, mask, code }: Code): Line[] {
     from = i + 1;
   }
   return out;
-}
+});
 
 /** The lines below `lines[at]` that are indented deeper. */
 function block(lines: Line[], at: number): Line[] {
@@ -269,6 +339,22 @@ function members(lines: Line[]): Line[] {
     return true;
   });
 }
+
+/** A scope's `pytestmark` lines, and where it first declares each class and function. */
+const declaredIn = memo((scope: Line[]) => {
+  const marks: Line[] = [];
+  const classes = new Map<string, number>();
+  const functions = new Map<string, number>();
+  const at = new Map(scope.map((line, i) => [line, i]));
+  for (const line of members(scope)) {
+    if (/^pytestmark\b/.test(line.text)) marks.push(line);
+    const cls = /^class\s+([^\s(:]+)/.exec(line.text)?.[1];
+    const fn = /^(?:async\s+)?def\s+([^\s(]+)\s*\(/.exec(line.text)?.[1];
+    if (cls && !classes.has(cls)) classes.set(cls, at.get(line) as number);
+    if (fn && !functions.has(fn)) functions.set(fn, at.get(line) as number);
+  }
+  return { marks, classes, functions };
+});
 
 /** The decorator lines directly above `lines[at]`. */
 function decoratorsAbove(lines: Line[], at: number): Line[] {
@@ -303,8 +389,8 @@ function moduleOf(file: string, { projectRoot }: TestLocation): string[] {
   return path.relative(projectRoot, file).replace(/\.py$/, "").split(path.sep);
 }
 
-/** The modules of the project's Python test files, those the diff deleted included. */
-function pythonTestModules(location: TestLocation): string[][] {
+/** The modules of the project's Python test files, those the diff deleted included; listed once per classification. */
+const pythonTestModules = memo((location: TestLocation): string[][] => {
   const { root, projectRoot, changed } = location;
   const now = globSync("**/*.py", {
     cwd: projectRoot,
@@ -317,7 +403,7 @@ function pythonTestModules(location: TestLocation): string[][] {
   return [...now, ...deleted]
     .filter((file) => isTestPath(path.relative(projectRoot, file)))
     .map((file) => moduleOf(file, location));
-}
+});
 
 const endsWith = (segments: string[], end: string[]) =>
   end.length <= segments.length && end.every((s, i) => s === segments[segments.length - end.length + i]);
@@ -331,7 +417,8 @@ const endsWith = (segments: string[], end: string[]) =>
 function namesPythonModule(segments: string[], file: string, location: TestLocation): boolean {
   if (segments.length === 0) return false;
   const module = moduleOf(file, location);
-  const others = () => pythonTestModules(location).filter((m) => m.join(".") !== module.join("."));
+  const key = module.join(".");
+  const others = () => pythonTestModules(location).filter((m) => m.join(".") !== key);
   if (segments.length < module.length)
     return endsWith(module, segments) && !others().some((m) => endsWith(m, segments));
   // `api.tests.test_cart` also ends with `test_cart`: not this file when a longer path is another one.
@@ -345,37 +432,33 @@ function namesPythonModule(segments: string[], file: string, location: TestLocat
 function pythonQuery(owner: string, own: string, rel: string, before: Code, location: TestLocation): Query | undefined {
   const segments = owner.split(".");
   const classes: string[] = [];
-  const lines = logicalLines(before);
-  const declaresClass = (cls: string) =>
-    lines.some((l) => new RegExp(`^class\\s+${escapeRegExp(cls)}\\b`).test(l.text));
-  while (segments.length && declaresClass(segments[segments.length - 1])) classes.unshift(segments.pop() as string);
+  const declared = classNames(before);
+  while (segments.length && declared.has(segments[segments.length - 1])) classes.unshift(segments.pop() as string);
   if (!namesPythonModule(segments, path.join(location.root, rel), location)) return undefined;
   const name = own.replace(/\[.*\]$/s, "");
   const find = (file: Code) => {
     let scope = logicalLines(file);
     const decorators: Line[] = [];
     const marks: Line[] = [];
-    const declared = (pattern: string) => {
-      const inScope = members(scope);
-      marks.push(...inScope.filter((l) => /^pytestmark\b/.test(l.text)));
-      const found = inScope.find((l) => new RegExp(pattern).test(l.text));
-      if (!found) return undefined;
-      const at = scope.indexOf(found);
-      decorators.push(...decoratorsAbove(scope, at));
+    const declared = (kind: "classes" | "functions", of: string) => {
+      const inScope = declaredIn(scope);
+      marks.push(...inScope.marks);
+      const at = inScope[kind].get(of);
+      if (at !== undefined) decorators.push(...decoratorsAbove(scope, at));
       return at;
     };
     // Marks are inherited, so a base class can hold rows the test's own declarations don't show.
     let inherits = false;
     for (const cls of classes) {
-      const at = declared(`^class\\s+${escapeRegExp(cls)}\\b`);
+      const at = declared("classes", cls);
       if (at === undefined) return undefined;
       const bases = /^class\s+\w+\s*\(([\s\S]*)\)\s*:/.exec(scope[at].text)?.[1] ?? "";
       inherits ||= bases
         .split(",")
-        .some((b) => !/^\s*(?:object|(?:unittest\.)?(?:IsolatedAsyncio)?TestCase)?\s*$/.test(b));
+        .some((b) => !/^(?:object|(?:unittest\.)?(?:IsolatedAsyncio)?TestCase)?$/.test(b.trim()));
       scope = block(scope, at);
     }
-    if (declared(`^(?:async\\s+)?def\\s+${escapeRegExp(name)}\\s*\\(`) === undefined) return undefined;
+    if (declared("functions", name) === undefined) return undefined;
     const elsewhere = inherits || marks.some((l) => /\bparametrize\b/.test(l.text)) || parametrizedFixture(file);
     return {
       rows: elsewhere ? undefined : parametrizeRows(file, decorators),
@@ -395,8 +478,13 @@ function pythonQuery(owner: string, own: string, rel: string, before: Code, loca
 const KNOWN_DECORATOR =
   /^@\s*(?:(?:pytest|mark)\.|[\w.]*\bparametrize\b|(?:unittest\.)?(?:mock\.)?patch\b|(?:unittest\.)?skip(?:If|Unless)?\b|(?:functools\.)?wraps\b|(?:staticmethod|classmethod|property)\b)/;
 
-const parametrizedFixture = (file: Code) =>
-  logicalLines(file).some((l) => /^@[\w.]*\bfixture\s*\([\s\S]*\bparams\s*=/.test(l.text));
+const parametrizedFixture = memo((file: Code) =>
+  logicalLines(file).some((l) => /^@[\w.]*\bfixture\s*\([\s\S]*\bparams\s*=/.test(l.text)),
+);
+
+const classNames = memo(
+  (file: Code) => new Set(logicalLines(file).flatMap((l) => /^class\s+([^\s(:]+)/.exec(l.text)?.[1] ?? [])),
+);
 
 // --- Java ----------------------------------------------------------------------
 
@@ -408,34 +496,20 @@ interface JavaMethod {
   displayName?: string;
   parameterized: boolean;
   /** What `@ParameterizedTest(name = …)` can name a row: `literal` when it says more than the arguments do. */
-  pattern?: { matches: RegExp; literal: boolean };
+  pattern?: { matches: (row: string) => boolean; literal: boolean };
   /** How many values its sources list; undefined when some live elsewhere. */
   rows?: number;
 }
 
-/** The offset of the `(` matching the `)` at `close`, or -1. */
-function openingParen({ text, code }: Code, close: number): number {
-  let depth = 0;
-  for (let i = close; i >= 0; i--) {
-    if (!code[i]) continue;
-    if (text[i] === ")") depth++;
-    else if (text[i] === "(" && --depth === 0) return i;
-  }
-  return -1;
-}
-
 function parameterTypes(list: string): string[] {
-  let plain = list.replace(/@\s*[\w$.]+(?:\s*\([^()]*\))?/g, "");
-  for (let before = ""; before !== plain; ) {
-    before = plain;
-    plain = plain.replace(/<[^<>]*>/g, "");
-  }
+  const plain = withoutGenerics(list.replace(/\s+/g, " ").replace(/@\s*[\w$.]+(?:\s*\([^()]*\))?/g, ""));
   return plain
     .split(",")
     .map((p) =>
       p
         .replace(/\bfinal\b/g, "")
         .replace("...", "[] ")
+        .replace(/\s+/g, " ")
         .trim(),
     )
     .filter(Boolean)
@@ -443,6 +517,20 @@ function parameterTypes(list: string): string[] {
       const [, type, , dimensions] = /^([\s\S]*?)\s*\b([\w$]+)\s*((?:\[\s*\])*)$/.exec(p) ?? ["", p, "", ""];
       return simpleType(`${type}${dimensions}`);
     });
+}
+
+/** `list` without its `<…>` type arguments, nested ones included; a bracket without its partner stays. */
+function withoutGenerics(list: string): string {
+  const out: string[] = [];
+  const open: number[] = [];
+  for (const c of list) {
+    if (c === ">" && open.length) out.length = open.pop() as number;
+    else {
+      if (c === "<") open.push(out.length);
+      out.push(c);
+    }
+  }
+  return out.join("");
 }
 
 const simpleType = (type: string) => type.replace(/\s/g, "").replace(/^(?:[\w$]+\.)+/, "");
@@ -457,8 +545,27 @@ function rowPattern(annotations: string): JavaMethod["pattern"] {
     ?.replace(/\\(["'\\])/g, "$1")
     .replace(/''/g, "'")
     .split(/\{[^{}]*\}/);
-  if (!parts?.join("").trim()) return { matches: /^/, literal: false };
-  return { matches: new RegExp(`^${parts.map(escapeRegExp).join(".*")}$`, "s"), literal: true };
+  if (!parts?.join("").trim()) return { matches: () => true, literal: false };
+  return { matches: (row) => inOrder(row, parts), literal: true };
+}
+
+/**
+ * Whether `text` starts with the first part, ends with the last and holds the
+ * others in order between them. A regex with a `.*` for each placeholder takes
+ * forever to say no.
+ */
+function inOrder(text: string, parts: string[]): boolean {
+  const [first, ...rest] = parts;
+  const last = rest.pop();
+  if (last === undefined) return text === first;
+  if (!text.startsWith(first)) return false;
+  let at = first.length;
+  for (const part of rest) {
+    const found = text.indexOf(part, at);
+    if (found === -1) return false;
+    at = found + part.length;
+  }
+  return text.length - last.length >= at && text.endsWith(last);
 }
 
 /** The method whose body opens at `open`, when what precedes it is a method's signature. */
@@ -466,8 +573,8 @@ function javaMethod(file: Code, head: number, open: number): JavaMethod | undefi
   const { text, code } = file;
   const end = /\)\s*(?:throws\b[^{;()]*)?$/.exec(text.slice(head, open));
   if (!end || !code[head + end.index]) return undefined;
-  const paren = openingParen(file, head + end.index);
-  const name = /([\w$]+)\s*$/.exec(text.slice(head, paren));
+  const paren = file.pairs[head + end.index];
+  const name = /(?<![\w$])([\w$]+)\s*$/.exec(text.slice(head, paren));
   if (paren < head || !name || /(?:[@.]|\bnew|\brecord)\s*$/.test(text.slice(head, head + name.index)))
     return undefined;
   const annotations = text.slice(head, head + name.index);
@@ -485,8 +592,21 @@ function javaMethod(file: Code, head: number, open: number): JavaMethod | undefi
   };
 }
 
-/** The methods with a body that `cls` (`CartTest`, then its nested classes) declares itself. */
+const methodsByClass = memo((_file: Code) => new Map<string, JavaMethod[]>());
+
+/** The methods with a body that `cls` (`CartTest`, then its nested classes) declares itself; read once per file. */
 function javaMethods(file: Code, classes: string[]): JavaMethod[] {
+  const cache = methodsByClass(file);
+  const key = classes.join("$");
+  let methods = cache.get(key);
+  if (!methods) {
+    methods = readJavaMethods(file, classes);
+    cache.set(key, methods);
+  }
+  return methods;
+}
+
+function readJavaMethods(file: Code, classes: string[]): JavaMethod[] {
   const { text, code } = file;
   let scope = { from: 0, to: text.length };
   for (const cls of classes) {
@@ -580,7 +700,7 @@ const totalRows = (methods: JavaMethod[]) =>
 function javaQuery(owner: string, own: string, before: Code): Query | undefined {
   const [top, ...nested] = owner.split("$");
   const dot = top.lastIndexOf(".");
-  const pkg = /^\s*package\s+([\w.]+)\s*;/m.exec(before.text)?.[1] ?? "";
+  const pkg = /^[^\S\n]*package\s+([\w.]+)\s*;/m.exec(before.text)?.[1] ?? "";
   if (pkg !== top.slice(0, Math.max(dot, 0))) return undefined;
   const classes = [top.slice(dot + 1), ...nested];
   const row = /\[\d+\]/.test(own);
@@ -599,7 +719,7 @@ function javaQuery(owner: string, own: string, before: Code): Query | undefined 
       return left.length < displayed.length;
     }
     if (/^\[\d+\]/.test(own)) return was.some((m) => m.parameterized && dropped(was, now, m.name));
-    const matching = was.filter((m) => m.pattern?.matches.test(own));
+    const matching = was.filter((m) => m.pattern?.matches(own));
     if (matching.some((m) => m.pattern?.literal)) {
       const [{ name }] = matching;
       return (
