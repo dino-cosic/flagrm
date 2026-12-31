@@ -7,6 +7,8 @@ dist/
 # IDE or `dotnet restore` will generate these)
 bin/
 obj/
+# The react-node fixture has a source file in bin/.
+!test/fixtures/react-node/**/bin/
 
 # flagrm baselines and check logs
 .flagrm/
