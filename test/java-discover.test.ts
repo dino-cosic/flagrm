@@ -8,6 +8,7 @@ import { discoverJavaFlags } from "../src/adapters/java/discover.js";
 import { discoverSpring } from "../src/adapters/java/spring.js";
 import { takeBaseline } from "../src/core/baseline.js";
 import { loadConfig } from "../src/core/config.js";
+import { discoverCandidates } from "../src/core/inventory.js";
 import { getAdapter, resolveProjects } from "../src/core/registry.js";
 import { verifyFlag } from "../src/core/verify/index.js";
 import { projectContext } from "./support/projects.js";
@@ -234,6 +235,16 @@ describe("Spring configuration files", () => {
     expect(flags("application.yml", ...comments, "features: {", "  new-checkout: true }")).toEqual([
       "features.new-checkout",
     ]);
+  });
+
+  // More than a function call takes as arguments.
+  it("takes any number of flags from one file", async () => {
+    const lines = Array.from({ length: 200_000 }, (_, i) => `  k${i}: true`);
+    write("application.yml", ["features:", ...lines].join("\n"));
+    write("Features.java", `enum Features { ${Array.from({ length: 200_000 }, (_, i) => `K${i}`).join(", ")} }`);
+    expect((await discover()).length).toBe(400_000);
+    const ctx = projectContext("java", tmp, { methods: ["isEnabled"] });
+    expect((await discoverCandidates([{ adapter: getAdapter("java"), ctx }])).length).toBe(400_000);
   });
 
   it("doesn't fail on a file it can't read at all", async () => {

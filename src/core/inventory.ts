@@ -24,11 +24,11 @@ export async function discoverCandidates(projects: Workspace): Promise<FlagCandi
   for (const { adapter, ctx } of projects) {
     // A literal that only a test passes to an eval method (`isEnabled('DoesNotExist')`) is not a flag.
     const found = await adapter.discover(ctx);
-    candidates.push(
-      ...found.filter(
-        (c) => (c.source !== "eval" && c.source !== "attribute") || !isTestPath(path.relative(ctx.root, c.file)),
-      ),
-    );
+    // One at a time: there can be more than a call takes arguments.
+    for (const c of found) {
+      if ((c.source !== "eval" && c.source !== "attribute") || !isTestPath(path.relative(ctx.root, c.file)))
+        candidates.push(c);
+    }
   }
   return resolveFlagObjectReads(candidates);
 }

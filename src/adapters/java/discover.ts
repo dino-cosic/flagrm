@@ -17,8 +17,9 @@ export function discoverJavaFlags(ctx: ProjectContext): FlagCandidate[] {
   for (const file of ctx.files) {
     const text = ctx.text(file);
     if (text === undefined) continue;
-    if (file.endsWith(".java")) out.push(...enumFlags(text, file, ctx.name));
-    out.push(...discoverSpring(text, file, ctx.name, ctx.project.attributes));
+    // One at a time: a file can hold more flags than a call takes arguments.
+    if (file.endsWith(".java")) for (const c of enumFlags(text, file, ctx.name)) out.push(c);
+    for (const c of discoverSpring(text, file, ctx.name, ctx.project.attributes)) out.push(c);
   }
   return out;
 }

@@ -89,7 +89,7 @@ function discoverAnnotations(text: string, file: string, project: string, attrib
     const head = prefix && !prefix.endsWith(".") ? `${prefix}.` : prefix;
     out.push(...names.map((name) => candidate(`${head}${name}`, a.index)));
   }
-  out.push(...valuePlaceholders(source).flatMap((v) => (v.isBoolean ? [candidate(v.key, v.index)] : [])));
+  for (const v of valuePlaceholders(source)) if (v.isBoolean) out.push(candidate(v.key, v.index));
   return out;
 }
 
@@ -142,7 +142,7 @@ function yaml(text: string): Setting[] {
   } catch {
     broken = true;
   }
-  return broken ? [...out, ...yamlLines(text)] : out;
+  return broken ? out.concat(yamlLines(text)) : out;
 }
 
 function walk(
