@@ -29,7 +29,8 @@ deterministic definition of "done":
   agent from finishing until `verify` passes for the exact files on disk.
 
 Angular, .NET, React and Node projects work out of the box, and so do [Go](#go)
-modules. Any other stack works through the generic adapter.
+modules and [Java](#java-and-spring) (Maven, Gradle, Spring) projects. Any other
+stack works through the generic adapter.
 
 > **Status:** flagrm follows semantic versioning from 1.0. See
 > [Versioning](#versioning) for what a minor release won't break.
@@ -115,7 +116,7 @@ flowchart LR
 1. **`flagrm init`** asks which AI coding tools to set up (Claude Code,
    GitHub Copilot, Codex), with the ones the repository already uses
    pre-selected. It writes `flagrm.config.yaml` for the Angular, .NET,
-   React and Node projects and Go modules it finds, adds `.flagrm/` to
+   React, Node and Java projects and Go modules it finds, adds `.flagrm/` to
    `.gitignore`, and installs each tool's files:
 
    | Tool | Files |
@@ -333,7 +334,7 @@ path. `build` and `test` are resolved one at a time:
 | `timeout` | Seconds after which a build or test command fails, for example a test runner left in watch mode. No limit by default; `doctor` warns when a project with a test command has none |
 | `globs` | Globs (relative to `path`) of the files to scan for flags, replacing the adapter's default language globs |
 | `methods` | Method names that evaluate a flag (`isEnabled`, `IsEnabledAsync`, ...), replacing the adapter's defaults |
-| `attributes` | .NET attributes that gate code on a flag, replacing the defaults `FeatureGate` and `Feature` |
+| `attributes` | .NET attributes or Java annotations that gate code on a flag, replacing the defaults (`FeatureGate` and `Feature` in .NET, `ConditionalOnProperty` in Java) |
 | `tools` | The AI coding tools whose files `init` and `update` manage (`claude-code`, `copilot`, `codex`) |
 | `include` | Extra globs (relative to each project's path) to scan, on top of the language globs, such as `**/*.razor.cs` |
 | `exclude` | Paths that don't count as part of a removal |
@@ -449,6 +450,46 @@ Known limits:
   are not scanned by default: add them with the top-level `include`
   (`include: ["static/**/*.js", "**/*.{ini,properties}"]`, relative to each
   project's path) or give them their own project.
+
+### Java and Spring
+
+`adapter: java` covers Maven and Gradle. The topmost `pom.xml`, or else the
+topmost Gradle settings or build file, is one project. Its wrapper is used when
+it has one.
+
+| | Maven | Gradle |
+|---|---|---|
+| `build` | `mvn -B test-compile` | `gradle testClasses` |
+| `test` | `mvn -B test --fail-at-end` | `gradle --no-build-cache cleanTest test --continue` |
+| `testResults` | `**/target/surefire-reports/TEST-*.xml` | `**/build/test-results/test/*.xml` |
+
+Besides flags passed to `isEnabled`, `boolVariation` and the like, flagrm finds
+members of enums named like a flag, feature or toggle, `@ConditionalOnProperty`
+keys, boolean `@Value` placeholders, and boolean settings of `application*` and
+`bootstrap*` files under a `features`, `feature-flags` or `toggles` section.
+`FEATURES_NEWCHECKOUT` and `FEATURES_NEW_CHECKOUT` count as
+`features.new-checkout`.
+
+Known limits:
+
+- `javac` reports no unused code, so `dead-code` is `skipped` unless a
+  declaration is left without references, which warns.
+- `leftovers` does not see a `${features.new-checkout}` placeholder inside
+  another string (`@ConditionalOnExpression`, SpEL, XML, a Kotlin `@Value`),
+  a relaxed spelling such as `features.newCheckout`, or an `ENV` line in a
+  Dockerfile. Search for these yourself.
+- In nested YAML, keys outside the sections above are neither listed nor
+  reported as leftovers.
+- `@ConfigurationProperties` fields and their getters are not followed.
+- Kotlin sources are only searched for leftovers.
+- Android builds need `adapter: generic`: `init` writes `java` for them, and
+  the default commands are not made for them.
+- `mvn --fail-at-end` still skips the modules that depend on a failed one.
+- Gradle names a parameterized row without its method, so two parameterized
+  methods of one class can hide a lost row behind each other.
+
+A project that already uses `generic` can switch by changing `adapter`. Do that
+between removals: the two name tests differently.
 
 ### LaunchDarkly
 
