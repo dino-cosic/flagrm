@@ -1,7 +1,8 @@
 /**
  * Tests that need a real toolchain (Go, Maven, pytest, ...), which not every
  * machine has. CI's `toolchains` job sets `FLAGRM_REQUIRE_TOOLCHAINS=1`, so a
- * toolchain that is missing there fails instead of skipping.
+ * toolchain that is missing there fails instead of skipping. Other CI jobs
+ * (`CI` set) skip these suites: runners ship some toolchains, in any version.
  */
 
 import { spawnSync } from "node:child_process";
@@ -21,11 +22,20 @@ function available(program: string): boolean {
   return spawnSync(command, { cwd: os.tmpdir(), shell: true, stdio: "ignore", timeout: 60_000 }).status === 0;
 }
 
-/** Runs `suite` when every program is on PATH and answers its version command. Otherwise skips it, or fails when FLAGRM_REQUIRE_TOOLCHAINS=1. */
+/**
+ * Runs `suite` when every program is on PATH and answers its version command.
+ * Otherwise skips it, or fails when FLAGRM_REQUIRE_TOOLCHAINS=1. In CI without
+ * that variable it is skipped without asking.
+ */
 export function withToolchain(programs: string[], name: string, suite: () => void): void {
+  const required = process.env.FLAGRM_REQUIRE_TOOLCHAINS === "1";
+  if (process.env.CI && !required) {
+    describe.skip(name, suite);
+    return;
+  }
   const missing = programs.filter((program) => !available(program));
   if (missing.length === 0) describe(name, suite);
-  else if (process.env.FLAGRM_REQUIRE_TOOLCHAINS === "1") {
+  else if (required) {
     describe(name, () => {
       it("has its toolchain", () => {
         throw new Error(`not on PATH, or its version command fails: ${missing.join(", ")}`);

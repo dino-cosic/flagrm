@@ -47,7 +47,7 @@ Flow: `init` installs config + skills + Stop hook → agent runs `/flagrm-remove
 - `test/fixtures/realistic/{before,after}`: a real Angular + .NET removal of `NewCheckout` (`ExpressShipping` must survive). `after/` is the golden result and may only edit or delete `before/` files (`realistic-fixture.test.ts` enforces this). The verify tests run against it.
 - `test/fixtures/generic-go/{before,after}`: the generic adapter fixture.
 - `test/fixtures/go-service/{before,after}`: the Go adapter fixture. `go test -json` events are read by `core/go-test-json.ts`, for test results and error excerpts in every adapter.
-- `test/support/projects.ts`: `projectContext()` builds a `ProjectContext` the way the CLI does. `test/support/removal.ts`: `removal(name, flag)` runs a fixture removal in a scratch repository. `test/support/toolchain.ts`: `withToolchain()` skips a suite without its programs, or fails it when `FLAGRM_REQUIRE_TOOLCHAINS=1`.
+- `test/support/projects.ts`: `projectContext()` builds a `ProjectContext` the way the CLI does. `test/support/removal.ts`: `removal(name, flag)` runs a fixture removal in a scratch repository. `test/support/toolchain.ts`: `withToolchain()` skips a suite without its programs, and in CI (`CI` set) altogether; with `FLAGRM_REQUIRE_TOOLCHAINS=1` a missing program fails it.
 
 ## Conventions
 

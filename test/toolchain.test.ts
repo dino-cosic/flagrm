@@ -42,9 +42,9 @@ beforeAll(() => {
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 /** Each test of the probe file as `<suite> <test> <status>`. */
-function probe(required: string): { exit: number | null; tests: string[] } {
+function probe(required: string, ci = ""): { exit: number | null; tests: string[] } {
   const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
-  const report = path.join(tmp, `report${required}.json`);
+  const report = path.join(tmp, `report${required}${ci}.json`);
   const run = spawnSync(
     process.execPath,
     [VITEST, "run", "--root", tmp, "--globals", "--reporter=json", `--outputFile=${report}`],
@@ -54,6 +54,7 @@ function probe(required: string): { exit: number | null; tests: string[] } {
         ...process.env,
         [pathKey]: `${path.join(tmp, "bin")}${path.delimiter}${process.env[pathKey]}`,
         FLAGRM_REQUIRE_TOOLCHAINS: required,
+        CI: ci,
       },
     },
   );
@@ -72,6 +73,17 @@ describe("withToolchain", () => {
       exit: 0,
       tests: ["available runs passed", "missing runs skipped", "broken runs skipped", "one of two runs skipped"],
     });
+  });
+
+  it("skips every suite in CI without FLAGRM_REQUIRE_TOOLCHAINS=1, whatever is installed", () => {
+    expect(probe("", "true")).toEqual({
+      exit: 0,
+      tests: ["available runs skipped", "missing runs skipped", "broken runs skipped", "one of two runs skipped"],
+    });
+  });
+
+  it("runs what is installed and fails the rest in the CI job that requires them", () => {
+    expect(probe("1", "true").tests.slice(0, 2)).toEqual(["available runs passed", "missing has its toolchain failed"]);
   });
 
   it("fails it with FLAGRM_REQUIRE_TOOLCHAINS=1", () => {
