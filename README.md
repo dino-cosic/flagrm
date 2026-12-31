@@ -464,9 +464,10 @@ it has one.
 | `testResults` | `**/target/surefire-reports/TEST-*.xml` | `**/build/test-results/test/*.xml` |
 
 Besides flags passed to `isEnabled`, `boolVariation` and the like, flagrm finds
-members of enums named like a flag, feature or toggle, `@ConditionalOnProperty` and `@ConditionalOnBooleanProperty`
-keys, boolean `@Value` placeholders, and boolean settings of `application*` and
-`bootstrap*` files under a `features`, `feature-flags` or `toggles` section.
+members of enums named like a flag, feature or toggle, the keys of
+`@ConditionalOnProperty` and `@ConditionalOnBooleanProperty`, boolean `@Value`
+placeholders, and boolean settings of `application*` and `bootstrap*` files
+under a `features`, `feature-flags` or `toggles` section.
 `leftovers` also fails on the flag under Spring's other spellings:
 `FEATURES_NEWCHECKOUT` and `FEATURES_NEW_CHECKOUT`, `features.newCheckout` in a
 configuration file, and inside a longer string `${features.new-checkout}` (also
