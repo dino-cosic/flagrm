@@ -8,7 +8,7 @@ import type { DetectedProject } from "../../core/detect.js";
 import { topmost } from "../../core/detect-markers.js";
 import { SOURCE_IGNORE_GLOBS } from "../../core/scan.js";
 import { relativePath } from "../../core/util.js";
-import { discoverGeneric } from "../generic/discover.js";
+import { discoverJavaFlags } from "./discover.js";
 
 /**
  * Sources, Spring configuration and templates. Build output holds copies of
@@ -95,7 +95,13 @@ export const javaAdapter: Adapter = {
     const pattern = testResults ? `./${relativePath(root, testResults)}` : "a path or glob of the JUnit XML files";
     return `set testResults: ${pattern}`;
   },
-  discover: async (ctx) => discoverGeneric(ctx),
+  discover: async (ctx) => discoverJavaFlags(ctx),
+  // Spring binds `features.new-checkout` to these environment variables. Without a dot, the
+  // name alone would match unrelated words.
+  configKeys: (flag) =>
+    flag.includes(".")
+      ? [...new Set([flag.replace(/-/g, ""), flag.replace(/-/g, "_")])].map((s) => s.replace(/\./g, "_").toUpperCase())
+      : [],
   defaultCommands: (ctx) => javaCommands(ctx.root, process.platform),
   unusedDiagnostics: () => ({ skipped: "javac reports no unused code" }),
 };

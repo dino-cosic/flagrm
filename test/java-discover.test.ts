@@ -1,0 +1,290 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: Spring placeholders, not templates
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { discoverJavaFlags } from "../src/adapters/java/discover.js";
+import { discoverSpring } from "../src/adapters/java/spring.js";
+import { takeBaseline } from "../src/core/baseline.js";
+import { loadConfig } from "../src/core/config.js";
+import { getAdapter, resolveProjects } from "../src/core/registry.js";
+import { verifyFlag } from "../src/core/verify/index.js";
+import { projectContext } from "./support/projects.js";
+
+let tmp: string;
+beforeEach(() => {
+  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "flagrm-java-discover-")));
+});
+afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+const write = (rel: string, text: string) => {
+  const file = path.join(tmp, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+};
+
+const spring = (name: string, ...lines: string[]) =>
+  discoverSpring(lines.join("\n"), path.join(tmp, name), "api", ["ConditionalOnProperty"]);
+const flags = (name: string, ...lines: string[]) => spring(name, ...lines).map((c) => c.flag);
+const configured = (name: string, ...lines: string[]) =>
+  spring(name, ...lines).map((c) => [c.flag, c.state, c.environment, c.line]);
+
+const discover = async () => {
+  const ctx = projectContext("java", tmp, { methods: ["isEnabled"], attributes: ["ConditionalOnProperty"] });
+  return discoverJavaFlags(ctx);
+};
+
+describe("enum flags", () => {
+  it("takes the members of an enum named like a flag, feature or toggle", async () => {
+    write(
+      "Features.java",
+      [
+        "enum Features {",
+        "  // NOT_ME,",
+        "  NEW_CHECKOUT,",
+        '  @Deprecated(since = "1,0") DARK_MODE("dark, mode"),',
+        "  EXPRESS { boolean on() { return true; } };",
+        "",
+        "  private static final int MAX = 3;",
+        "  Features() {}",
+        "  Features(String key) {}",
+        "  boolean isActive() { return false; }",
+        "}",
+        "enum ToggleKind { A, B, }",
+        "enum Color { RED }",
+      ].join("\n"),
+    );
+    const found = (await discover()).filter((c) => c.symbolKind === "enum-member");
+    expect(found.map((c) => [c.flag, c.symbol, c.line, c.source])).toEqual([
+      ["NEW_CHECKOUT", "Features.NEW_CHECKOUT", 3, "constant"],
+      ["DARK_MODE", "Features.DARK_MODE", 4, "constant"],
+      ["EXPRESS", "Features.EXPRESS", 5, "constant"],
+      ["A", "ToggleKind.A", 12, "constant"],
+      ["B", "ToggleKind.B", 12, "constant"],
+    ]);
+  });
+});
+
+describe("@ConditionalOnProperty", () => {
+  it.each([
+    ['@ConditionalOnProperty("a.b")', ["a.b"]],
+    ['@ConditionalOnProperty(name = "a.b")', ["a.b"]],
+    ['@ConditionalOnProperty(value = "a.b", havingValue = "false")', ["a.b"]],
+    ['@ConditionalOnProperty(prefix = "a", name = "b", matchIfMissing = true)', ["a.b"]],
+    ['@ConditionalOnProperty(name = "b", prefix = "a.")', ["a.b"]],
+    ['@ConditionalOnProperty(name = {"a.b", "a.c"})', ["a.b", "a.c"]],
+    ['@ConditionalOnProperty(prefix = "a", value = {"b", "c"})', ["a.b", "a.c"]],
+    ['@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty("a.b")', ["a.b"]],
+    ['// @ConditionalOnProperty("a.b")', []],
+    ['String s = "@ConditionalOnProperty(\\"a.b\\")";', []],
+    ["@ConditionalOnProperty(name = KEY)", []],
+    ['@ConditionalOnProperty(prefix = PREFIX, name = "b")', []],
+  ])("reads %s", (annotation, expected) => {
+    const found = spring("A.java", annotation, "class A {}");
+    expect(found.map((c) => c.flag)).toEqual(expected);
+    for (const c of found) expect(c.source).toBe("attribute");
+  });
+
+  it("reads a configured attribute of one's own the same way", () => {
+    const text = '@FeatureGate("a.b") class A {}';
+    expect(discoverSpring(text, "A.java", "api", ["FeatureGate"]).map((c) => c.flag)).toEqual(["a.b"]);
+  });
+});
+
+describe("@Value", () => {
+  it.each([
+    ['@Value("${features.new-checkout:false}") private String a;', ["features.new-checkout"]],
+    ['@Value("${features.new-checkout:on}") String a;', ["features.new-checkout"]],
+    ['@Value(value = "${features.new-checkout}") private boolean a;', ["features.new-checkout"]],
+    ['A(@Value("${features.new-checkout}") final Boolean a) {}', ["features.new-checkout"]],
+    ['@Value("${features.new-checkout}") @Nullable private volatile Boolean a;', ["features.new-checkout"]],
+    ['@Value("${app.title:Shop}") private String title;', []],
+    ['@Value("${app.title}") private String title;', []],
+    ['@Value("${app.size:3}") private int size;', []],
+    ['@Value("app ${a.b:true}") private String a;', []],
+  ])("reads %s", (declaration, expected) => {
+    expect(flags("A.java", "class A {", declaration, "}")).toEqual(expected);
+  });
+});
+
+describe("Spring configuration files", () => {
+  it("flattens nested YAML, with the profile as environment", () => {
+    expect(
+      configured(
+        "application-prod.yml",
+        "features:",
+        "  new-checkout: true",
+        "  checkout:",
+        "    express: off",
+        "app:",
+        "  title: true",
+        "my:",
+        "  feature-flags:",
+        "    a: ${A:false}",
+      ),
+    ).toEqual([
+      ["features.new-checkout", "on", "prod", 2],
+      ["features.checkout.express", "off", "prod", 4],
+      ["my.feature-flags.a", "unknown", "prod", 9],
+    ]);
+  });
+
+  it.each(["feature", "Features", "featureflags", "feature-flag", "toggle", "toggles"])(
+    "takes a section named %s",
+    (section) => {
+      expect(flags("application.yaml", `${section}:`, "  a: true")).toEqual([`${section}.a`]);
+    },
+  );
+
+  it("counts quoted booleans, a placeholder without a default and dotted keys, and nothing else", () => {
+    expect(
+      configured(
+        "bootstrap.yml",
+        'features.a: "off"',
+        "features:",
+        "  b: ${B}",
+        "  c: ${C:Shop}",
+        "  d: 3",
+        "  e: hello",
+        "  f:",
+        "  g: [true]",
+      ),
+    ).toEqual([
+      ["features.a", "off", "default", 1],
+      ["features.b", "unknown", "default", 3],
+    ]);
+  });
+
+  it("reads every document of a file, and merge keys", () => {
+    expect(
+      flags("application.yml", "defaults: &d", "  a: true", "features:", "  <<: *d", "---", "features:", "  b: on"),
+    ).toEqual(["features.a", "features.b"]);
+  });
+
+  it("reads properties files", () => {
+    expect(
+      configured(
+        "application-dev.properties",
+        "# features.commented=true",
+        "! features.bang=true",
+        "features.a=true",
+        "  features.b : OFF",
+        "features.c ${C:true}",
+        "features.title=Shop",
+        "app.d=true",
+      ),
+    ).toEqual([
+      ["features.a", "on", "dev", 3],
+      ["features.b", "off", "dev", 4],
+      ["features.c", "unknown", "dev", 5],
+    ]);
+  });
+
+  it("reads no other files", () => {
+    expect(flags("config.yml", "features:", "  a: true")).toEqual([]);
+    expect(flags("application.json", '{"features": {"a": true}}')).toEqual([]);
+  });
+
+  it.each([
+    ["an unquoted Maven placeholder", ["info:", "  version: @project.version@", "features:", "  new-checkout: true"]],
+    ["a tab for indentation", ["features:", "\tnew-checkout: true"]],
+    ["an unclosed quote above", ['app: "x', "features:", "  new-checkout: true"]],
+    ["a second colon above", ["a: b: c", "features:", "  new-checkout: true"]],
+    ["template lines around", ["{{- if .x }}", "features:", "  new-checkout: true", "{{- end }}"]],
+  ])("still finds the flags of a file with %s", (_name, lines) => {
+    expect(flags("application.yml", ...lines)).toContain("features.new-checkout");
+  });
+
+  it("lists a flag of a broken file once", () => {
+    expect(flags("application.yml", "v: @project.version@", "features:", "  a: true")).toEqual(["features.a"]);
+  });
+
+  it("doesn't fail on a file it can't read at all", async () => {
+    write("application.yml", "\u0000\u0001: [}{ *nope &x *x <<: *x\n");
+    write("other/application.yml", "a: &a [*a]\nfeatures:\n  x: *missing\n");
+    write("Features.java", "enum Features { A }");
+    expect((await discover()).map((c) => c.flag)).toContain("A");
+  });
+});
+
+describe("configKeys", () => {
+  const keys = (flag: string) => getAdapter("java").configKeys?.(flag);
+
+  it("gives the environment variable spellings of a dotted flag", () => {
+    expect(keys("features.new-checkout")).toEqual(["FEATURES_NEWCHECKOUT", "FEATURES_NEW_CHECKOUT"]);
+    expect(keys("features.express")).toEqual(["FEATURES_EXPRESS"]);
+  });
+
+  it("gives none for a flag without a dot", () => {
+    expect(keys("new-checkout")).toEqual([]);
+  });
+});
+
+describe("leftovers", () => {
+  const FLAG = "features.new-checkout";
+  const USE = ["class A {", `  boolean on(Client c) { return c.isEnabled("${FLAG}"); }`, "}", ""].join("\n");
+
+  /** A removal of the only Java use, with `files` as what was configured; `left` stays afterwards. */
+  async function leftovers(left: Record<string, string>) {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: tmp });
+    write("flagrm.config.yaml", "projects:\n  - { name: api, adapter: java, path: ., build: false, test: false }\n");
+    write(".gitignore", ".flagrm/\n");
+    write("src/main/java/A.java", USE);
+    for (const rel of Object.keys(left)) write(rel, left[rel]);
+    git("init", "-q");
+    git("add", "-A");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "before");
+    const workspace = () => resolveProjects(loadConfig({}, tmp));
+    await takeBaseline(tmp, workspace(), FLAG, { checks: false });
+    write("src/main/java/A.java", "class A {}\n");
+    const { report } = await verifyFlag(tmp, workspace(), FLAG, { skip: ["build", "tests"], reuse: false });
+    const check = report.checks.find((c) => c.id === "leftovers");
+    return {
+      status: check?.status,
+      findings: (check?.findings ?? []).map(
+        (f) =>
+          `${f.severity} ${path
+            .relative(tmp, f.file as string)
+            .split(path.sep)
+            .join("/")} ${f.message}`,
+      ),
+    };
+  }
+
+  it("fails on one profile's entry", async () => {
+    const result = await leftovers({
+      "src/main/resources/application-prod.yml": "features:\n  new-checkout: true\n",
+      "src/main/resources/application.yml": "features:\n  dark-mode: true\n",
+    });
+    expect(result).toEqual({
+      status: "fail",
+      findings: [`fail src/main/resources/application-prod.yml still configured ${FLAG}`],
+    });
+  });
+
+  it.each([
+    ["src/main/resources/application.properties", `${FLAG}=true\n`],
+    ["src/main/resources/application.yml", "features:\n  new-checkout: ${NEW_CHECKOUT:false}\n"],
+    ["src/main/resources/application.yml", "features:\n  new-checkout: on\n"],
+    ["src/main/resources/application.yml", "features:\n  new-checkout: ${NEW_CHECKOUT}\n"],
+    ["src/main/resources/application-it.yml", "v: @project.version@\nfeatures:\n  new-checkout: true\n"],
+    [".env", "FEATURES_NEWCHECKOUT=true\n"],
+    [".env.production", "export FEATURES_NEW_CHECKOUT=false\n"],
+    ["docker-compose.yml", "services:\n  api:\n    environment:\n      - FEATURES_NEWCHECKOUT=true\n"],
+    ["docker-compose.yaml", 'services:\n  api:\n    environment:\n      FEATURES_NEW_CHECKOUT: "true"\n'],
+    ["k8s/deploy.yaml", '        env:\n        - name: "features_newcheckout"\n          value: "true"\n'],
+  ])("fails on %s", async (file, text) => {
+    const result = await leftovers({ [file]: text });
+    expect(result.status).toBe("fail");
+    expect(result.findings.join("\n")).toContain(file);
+  });
+
+  it("leaves another flag's configuration alone", async () => {
+    const result = await leftovers({
+      ".env": "FEATURES_NEWCHECKOUTV2=true\nFEATURES_DARKMODE=true\n",
+      "src/main/resources/application.yml": "features:\n  new-checkout-v2: true\n",
+    });
+    expect(result.findings).toEqual([]);
+  });
+});
