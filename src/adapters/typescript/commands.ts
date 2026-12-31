@@ -101,7 +101,7 @@ function scriptFlags(runner: Runner, args: string[]): string[] | undefined {
   if (args.some((a) => /^--outputFile(?:[=.]|$)/.test(a))) return undefined;
   if (runner === "react-scripts") return [];
   if (runner === "jest") {
-    return args.some((a) => /^--watch(?:All|-all)?(?:=true)?$/.test(a)) ? ["--watch=false", "--watchAll=false"] : [];
+    return args.some((a) => /^--watch(?:-?[Aa]ll)?(?:=true)?$/.test(a)) ? ["--watch=false", "--watchAll=false"] : [];
   }
   if (VITEST_OTHER.has(args[0])) return undefined;
   return args[0] === "run" || args.includes("--run") ? [] : ["--run"];

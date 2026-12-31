@@ -66,6 +66,8 @@ export interface FlagCandidate {
    * the property until it is resolved to the known flag spelled that way.
    */
   camelCased?: boolean;
+  /** A read that may not be of a flag object: `list` leaves it out, `leftovers` still counts it. */
+  uncertain?: boolean;
 }
 
 /** Where a flag name is declared in code. */

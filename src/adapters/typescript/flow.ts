@@ -13,7 +13,7 @@ import { camelKey } from "../../core/flag-words.js";
 import { isTestPath } from "../../core/scan.js";
 import type { FlagFlowName } from "../../core/types.js";
 import { flagOfArgument, importAliases } from "./aliases.js";
-import { flagReadNodes, objectWrappers } from "./flag-objects.js";
+import { flagReadNodes } from "./flag-objects.js";
 import {
   collectSites,
   deriveHolders,
@@ -25,6 +25,7 @@ import {
 } from "./holders.js";
 import { componentProps } from "./props.js";
 import { DECLARATION_FILE, SOURCE_FILE } from "./unused.js";
+import { flagCalls } from "./wrappers.js";
 
 /** A renamed named import, as in `import { A as B }`. */
 // `[^{}]`: an `import {` that never closes is read to the next brace only.
@@ -46,7 +47,7 @@ export function typescriptFlow(ctx: ProjectContext, flags: FlagRef[], methods: s
   if (methods.length === 0) return { names, tests: [] };
 
   const code = files.filter((f) => !f.isTest);
-  const { reads, seeds } = flagObjects(code, flags, methods, add);
+  const { reads, seeds } = flagObjects(ctx, code, flags, methods, add);
   const call = evaluationMatcher(methods, flagOfArgument(flags, names));
   const sites = collectSites(code, { functions: true });
   const declared = declarations(code);
@@ -101,6 +102,7 @@ function flagOfProperty(flags: FlagRef[], property: string): string | undefined 
  * holder for each destructured flag, and `flags.newCheckout` as an alias.
  */
 function flagObjects(
+  ctx: ProjectContext,
   files: TsFile[],
   flags: FlagRef[],
   methods: string[],
@@ -108,14 +110,24 @@ function flagObjects(
 ): { reads: Map<ts.Node, string>; seeds: Holder[] } {
   const reads = new Map<ts.Node, string>();
   const seeds: Holder[] = [];
-  const made = objectWrappers(
-    files.map((f) => f.sf),
-    methods,
-  );
-  const callers = [...methods, ...made];
+  const sources = new Map<string, string>();
+  for (const file of ctx.files) {
+    const text = SOURCE_FILE.test(file) ? ctx.text(file) : undefined;
+    if (text !== undefined) sources.set(file, text);
+  }
+  const parsed = new Map(files.map((f) => [f.file, f.sf]));
+  const parse = (file: string) => {
+    let sf = parsed.get(file);
+    if (!sf) parsed.set(file, (sf = ts.createSourceFile(file, sources.get(file) ?? "", ts.ScriptTarget.Latest, true)));
+    return sf;
+  };
+  const calls = flagCalls(sources, methods, parse, (file) => isTestPath(path.relative(ctx.root, file)));
   for (const { file, text, sf } of files) {
-    if (!callers.some((name) => text.includes(name))) continue;
-    for (const { read, node } of flagReadNodes(sf, methods, made)) {
+    const reading = methods.some((m) => text.includes(m)) || text.includes("withLDConsumer") || calls.mentions(text);
+    if (!reading) continue;
+    for (const { read, node } of flagReadNodes(sf, methods, (call) => calls.of(call, file))) {
+      // Only what is certain may be recorded.
+      if (read.uncertain) continue;
       const flag = flagOfProperty(flags, read.property);
       if (!flag) continue;
       if (!ts.isBindingElement(node)) reads.set(node, flag);

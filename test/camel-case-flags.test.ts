@@ -165,7 +165,7 @@ describe("a flag object that isn't read straight from the configured method", ()
     repository({
       "api/checkout.ts": API,
       "web/flags.js": "export const useAppFlags = () => useFlags();\n",
-      "web/A.jsx": "export const A = () => useAppFlags().newCheckout;\n",
+      "web/A.jsx": 'import { useAppFlags } from "./flags";\nexport const A = () => useAppFlags().newCheckout;\n',
     });
     expect(await flags()).toEqual([["new-checkout", "api web"]]);
     expect((await leftovers("new-checkout", GONE)).found).toEqual(["fail web/A.jsx"]);

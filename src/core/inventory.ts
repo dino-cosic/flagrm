@@ -53,7 +53,8 @@ function resolveFlagObjectReads(candidates: FlagCandidate[]): FlagCandidate[] {
 
 /** Discover every flag across the workspace and build the inventory. */
 export async function buildInventory(projects: Workspace): Promise<ListReport> {
-  const candidates = await discoverCandidates(projects);
+  // A name that is only guessed is worse than a missed one, here and in the baseline.
+  const candidates = (await discoverCandidates(projects)).filter((c) => !c.uncertain);
 
   const entries = new Map<string, FlagInventoryEntry>();
   const involved = new Map<FlagInventoryEntry, Set<string>>();

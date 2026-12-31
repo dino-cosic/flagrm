@@ -385,18 +385,20 @@ A method called without arguments returns a flag object: in
 `const { newCheckout } = useFlags()` or `useFlags().newCheckout`, `newCheckout`
 is the flag of the config spelled that way (`new-checkout`, from any project).
 A function of your own that only returns the object
-(`const useAppFlags = () => useFlags()`) counts too. `verify` fails while such a read is left. flagrm also follows a flag into
+(`const useAppFlags = () => useFlags()`), imported by a relative path, counts
+too, and so does the `flags` prop of a `withLDConsumer` component. `verify` fails while such a read is left. flagrm also follows a flag into
 hooks and functions that only return it, module constants and one hop into a
 component's props.
 
 Known limits:
 
 - Flag mocks in test files (`{ newCheckout: true }`) aren't checked.
-- Flag objects are only read from a call of a configured method, or of a
-  function that does nothing but return such a call. Add any other
-  (a hook with more in it, a method of a service) to `methods`.
-- A flag object passed on isn't followed: not as a prop or an argument, and not
-  from `withLDConsumer()(({ flags }) => flags.newCheckout)`.
+- Search for flag reads yourself behind a hook with more than the one return, a
+  service method, a hook of another configured project (or add them to
+  `methods`), an object passed as a prop or argument, or a `withLDConsumer`
+  component from another file.
+- A read flagrm isn't sure of (a hook imported through a path alias,
+  `props.flags ?? useFlags()`) fails `verify`, but isn't listed or recorded.
 - A property spelled like two flags (`new-checkout` and `new_checkout`) fails
   the removal of neither.
 - `.vue`, `.svelte`, `.astro` and `.mdx` files are searched for leftovers, but

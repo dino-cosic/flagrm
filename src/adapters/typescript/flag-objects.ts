@@ -6,7 +6,7 @@
 
 import ts from "typescript";
 import { memo } from "../../core/memo.js";
-import { returnedValue } from "./holders.js";
+import { type FlagCall, lookup, patternNames } from "./wrappers.js";
 
 export { camelKey } from "../../core/flag-words.js";
 
@@ -17,6 +17,8 @@ export interface FlagObjectRead {
   /** `flags.newCheckout`, for member reads. */
   access?: string;
   line: number;
+  /** It may be of something else: the call, or the way to it, can't be read with certainty. */
+  uncertain?: boolean;
 }
 
 /** A read with its syntax: the member access, or the destructuring element. */
@@ -29,80 +31,82 @@ export interface FlagReadNode {
 const NOT_FLAGS = new Set(["then", "catch", "finally", "toString", "toJSON", "valueOf"]);
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 
+/** What is known about an expression that may hold a flag object. */
+interface Origin {
+  uncertain: boolean;
+  /** Properties an object literal around it sets itself: those are no flags. */
+  own: ReadonlySet<string>;
+}
+
+const CERTAIN: Origin = { uncertain: false, own: new Set() };
+
+/** An object literal's own property names, and whether it spreads anything but `except`. */
+function ownProperties(literal: ts.ObjectLiteralExpression, except?: ts.Node): { own: string[]; spreads: boolean } {
+  const own: string[] = [];
+  let spreads = false;
+  for (const property of literal.properties) {
+    if (ts.isSpreadAssignment(property)) spreads ||= property !== except;
+    else if (property.name && (ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name))) {
+      own.push(property.name.text);
+    }
+  }
+  return { own, spreads };
+}
+
+/** The other side of a condition that can't hold flags of its own: `{}`, `undefined`, `null` or a literal. */
+function fallback(other: ts.Expression): { own: string[]; plain: boolean } {
+  let e = other;
+  while (ts.isParenthesizedExpression(e) || ts.isAsExpression(e)) e = e.expression;
+  if (ts.isObjectLiteralExpression(e)) {
+    const { own, spreads } = ownProperties(e);
+    return { own, plain: !spreads };
+  }
+  return { own: [], plain: e.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(e) && e.text === "undefined") };
+}
+
 /**
- * `node` with what only hands its value on: parentheses, `await`, `!`, `as`, a
- * `??` or `||` fallback, a branch of a condition and a spread into an object.
+ * `node` with what only hands its value on: parentheses, `await`, `!`, `as`,
+ * `??` and `||`, a branch of a condition and a spread into an object. The
+ * origin says what that leaves certain.
  */
-function wrapped(node: ts.Expression): ts.Expression {
+function wrapped(node: ts.Expression, origin: Origin = CERTAIN): { object: ts.Expression; origin: Origin } {
   let outer = node;
+  let uncertain = origin.uncertain;
+  const own = new Set(origin.own);
   for (;;) {
     const parent = outer.parent;
     if (ts.isSpreadAssignment(parent)) {
-      outer = parent.parent;
+      const literal = parent.parent;
+      const properties = ownProperties(literal, parent);
+      for (const name of properties.own) own.add(name);
+      uncertain ||= properties.spreads;
+      outer = literal;
       continue;
     }
-    const wraps =
-      ts.isParenthesizedExpression(parent) ||
-      ts.isAwaitExpression(parent) ||
-      ts.isNonNullExpression(parent) ||
-      ts.isAsExpression(parent) ||
-      ts.isSatisfiesExpression(parent) ||
-      (ts.isConditionalExpression(parent) && parent.condition !== outer) ||
-      (ts.isBinaryExpression(parent) &&
-        parent.left === outer &&
-        (parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
-          parent.operatorToken.kind === ts.SyntaxKind.BarBarToken));
-    if (!wraps) return outer;
+    if (ts.isConditionalExpression(parent) && parent.condition !== outer) {
+      const other = fallback(parent.whenTrue === outer ? parent.whenFalse : parent.whenTrue);
+      for (const name of other.own) own.add(name);
+      uncertain ||= !other.plain;
+    } else if (
+      ts.isBinaryExpression(parent) &&
+      (parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+        parent.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+    ) {
+      // On the right it only takes the place of something else.
+      uncertain ||= parent.right === outer;
+    } else if (
+      !(
+        ts.isParenthesizedExpression(parent) ||
+        ts.isAwaitExpression(parent) ||
+        ts.isNonNullExpression(parent) ||
+        ts.isAsExpression(parent) ||
+        ts.isSatisfiesExpression(parent)
+      )
+    ) {
+      return { object: outer, origin: { uncertain, own } };
+    }
     outer = parent as ts.Expression;
   }
-}
-
-/** The name `call` calls, when it has no arguments; `plain` when it is not a member (`x.name()`). */
-function calledName(call: ts.CallExpression): { name: string; plain: boolean } | undefined {
-  if (call.arguments.length > 0) return undefined;
-  const callee = call.expression;
-  if (ts.isIdentifier(callee)) return { name: callee.text, plain: true };
-  return ts.isPropertyAccessExpression(callee) ? { name: callee.name.text, plain: false } : undefined;
-}
-
-/** The call whose result `value` hands on, if it is one. */
-function handedOn(value: ts.Expression): ts.CallExpression | undefined {
-  let e = value;
-  for (;;) {
-    if (
-      ts.isParenthesizedExpression(e) ||
-      ts.isAwaitExpression(e) ||
-      ts.isNonNullExpression(e) ||
-      ts.isAsExpression(e) ||
-      ts.isSatisfiesExpression(e)
-    ) {
-      e = e.expression;
-    } else if (ts.isBinaryExpression(e)) e = e.left;
-    else return ts.isCallExpression(e) ? e : undefined;
-  }
-}
-
-/**
- * The app's own functions that only return a flag object
- * (`const useAppFlags = () => useFlags()`), and those that only return one of
- * these. Their calls give a flag object too.
- */
-export function objectWrappers(sources: ts.SourceFile[], methods: string[]): Set<string> {
-  const returned: Array<{ name: string; call: { name: string; plain: boolean } }> = [];
-  const visit = (node: ts.Node): void => {
-    let name: ts.Node | undefined;
-    let fn: ts.Node | undefined;
-    if (ts.isFunctionDeclaration(node)) [name, fn] = [node.name, node];
-    else if (ts.isVariableDeclaration(node)) [name, fn] = [node.name, node.initializer];
-    const value = fn && returnedValue(fn);
-    const made = value && handedOn(value);
-    const call = made && calledName(made);
-    if (name && ts.isIdentifier(name) && call) returned.push({ name: name.text, call });
-    ts.forEachChild(node, visit);
-  };
-  for (const sf of sources) visit(sf);
-  const direct = new Set(returned.filter((r) => methods.includes(r.call.name)).map((r) => r.name));
-  return new Set([...direct, ...returned.filter((r) => r.call.plain && direct.has(r.call.name)).map((r) => r.name)]);
 }
 
 /** The member `object.x` or `object["x"]` reads, unless it is called. */
@@ -123,14 +127,10 @@ function memberRead(
 
 /** The names `node` binds for what is inside it: a function's parameters, a block's variables. */
 function boundNames(node: ts.Node): string[] {
-  const names = (pattern: ts.BindingName): string[] =>
-    ts.isIdentifier(pattern)
-      ? [pattern.text]
-      : pattern.elements.flatMap((e) => (ts.isBindingElement(e) ? names(e.name) : []));
-  if (ts.isFunctionLike(node)) return node.parameters.flatMap((p) => names(p.name));
+  if (ts.isFunctionLike(node)) return node.parameters.flatMap((p) => patternNames(p.name));
   if (!ts.isBlock(node)) return [];
   return node.statements.flatMap((s) =>
-    ts.isVariableStatement(s) ? s.declarationList.declarations.flatMap((d) => names(d.name)) : [],
+    ts.isVariableStatement(s) ? s.declarationList.declarations.flatMap((d) => patternNames(d.name)) : [],
   );
 }
 
@@ -151,24 +151,60 @@ function declaringScope(node: ts.Node, name: string): ts.Node {
   return scope;
 }
 
-/** The flag object reads of one parsed file, with their syntax. */
-export function flagReadNodes(sf: ts.SourceFile, methods: string[], wrappers = new Set<string>()): FlagReadNode[] {
+/** Calls of a configured method without arguments, and nothing else. */
+const methodCalls =
+  (methods: string[]) =>
+  (call: ts.CallExpression): FlagCall => {
+    const callee = call.expression;
+    const name = ts.isPropertyAccessExpression(callee)
+      ? callee.name.text
+      : ts.isIdentifier(callee)
+        ? callee.text
+        : undefined;
+    return call.arguments.length === 0 && name && methods.includes(name) ? "yes" : "no";
+  };
+
+/** The function component `withLDConsumer()(component)` wraps, when it is in the file. */
+function consumer(call: ts.CallExpression): ts.FunctionLikeDeclaration | undefined {
+  const factory = call.expression;
+  if (!ts.isCallExpression(factory) || !ts.isIdentifier(factory.expression)) return undefined;
+  if (factory.expression.text !== "withLDConsumer") return undefined;
+  let component: ts.Node | undefined = call.arguments[0];
+  if (component && ts.isIdentifier(component)) {
+    const binding = lookup(component, component.text);
+    component = binding?.kind === "fn" ? binding.fn : undefined;
+  }
+  if (!component) return undefined;
+  return ts.isArrowFunction(component) || ts.isFunctionExpression(component) || ts.isFunctionDeclaration(component)
+    ? component
+    : undefined;
+}
+
+/** The flag object reads of one parsed file, with their syntax. `flagCall` says which calls give one. */
+export function flagReadNodes(
+  sf: ts.SourceFile,
+  methods: string[],
+  flagCall: (call: ts.CallExpression) => FlagCall = methodCalls(methods),
+): FlagReadNode[] {
   const out: FlagReadNode[] = [];
   const lineOf = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+  const add = (read: Omit<FlagObjectRead, "line">, node: FlagReadNode["node"], origin: Origin) => {
+    if (origin.own.has(read.property)) return;
+    out.push({ read: { ...read, line: lineOf(node), ...(origin.uncertain ? { uncertain: true } : {}) }, node });
+  };
 
-  const destructured = (pattern: ts.ObjectBindingPattern) => {
+  const destructured = (pattern: ts.ObjectBindingPattern, origin: Origin) => {
     for (const element of pattern.elements) {
       if (element.dotDotDotToken) continue;
       const key = element.propertyName ?? element.name;
       if (!ts.isIdentifier(key) || NOT_FLAGS.has(key.text)) continue;
       const binding = ts.isIdentifier(element.name) ? element.name.text : undefined;
-      const read = { property: key.text, ...(binding ? { binding } : {}), line: lineOf(element) };
-      out.push({ read, node: element });
+      add({ property: key.text, ...(binding ? { binding } : {}) }, element, origin);
     }
   };
 
   /** `({ newCheckout, darkMode: dark } = …)`, on the left of an assignment. */
-  const assigned = (pattern: ts.ObjectLiteralExpression) => {
+  const assigned = (pattern: ts.ObjectLiteralExpression, origin: Origin) => {
     for (const element of pattern.properties) {
       const shorthand = ts.isShorthandPropertyAssignment(element);
       if (!shorthand && !ts.isPropertyAssignment(element)) continue;
@@ -176,57 +212,89 @@ export function flagReadNodes(sf: ts.SourceFile, methods: string[], wrappers = n
       if (!ts.isIdentifier(key) || NOT_FLAGS.has(key.text)) continue;
       const value = shorthand ? key : element.initializer;
       const binding = ts.isIdentifier(value) ? value.text : undefined;
-      const read = { property: key.text, ...(binding ? { binding } : {}), line: lineOf(element) };
-      out.push({ read, node: element });
+      add({ property: key.text, ...(binding ? { binding } : {}) }, element, origin);
     }
   };
 
   /** The variables that hold a flag object, by the scope that sees them. */
-  const held = new Map<ts.Node, Map<string, ts.Identifier>>();
-  const hold = (scope: ts.Node, name: ts.Identifier) => {
-    const names = held.get(scope) ?? new Map<string, ts.Identifier>();
-    held.set(scope, names.set(name.text, name));
+  const held = new Map<ts.Node, Map<string, { name: ts.Identifier; origin: Origin }>>();
+  const hold = (scope: ts.Node, name: ts.Identifier, origin: Origin) => {
+    const names = held.get(scope) ?? new Map();
+    held.set(scope, names.set(name.text, { name, origin }));
   };
   /** The fields that hold one, by their class. */
-  const fields = new Map<ts.Node, Set<string>>();
-  const holdField = (node: ts.Node, name: string) => {
+  const fields = new Map<ts.Node, Map<string, Origin>>();
+  const holdField = (node: ts.Node, name: string, origin: Origin) => {
     let cls: ts.Node | undefined = node.parent;
     while (cls && !ts.isClassLike(cls)) cls = cls.parent;
-    if (cls) fields.set(cls, (fields.get(cls) ?? new Set()).add(name));
+    if (cls) fields.set(cls, (fields.get(cls) ?? new Map()).set(name, origin));
   };
   /** Where the object `value` goes: a pattern, a variable or a field. */
-  const taken = (value: ts.Expression) => {
+  const taken = (value: ts.Expression, origin: Origin) => {
     const parent = value.parent;
     if (ts.isVariableDeclaration(parent) && parent.initializer === value) {
-      if (ts.isObjectBindingPattern(parent.name)) destructured(parent.name);
-      else if (ts.isIdentifier(parent.name)) hold(scopeOf(parent), parent.name);
+      if (ts.isObjectBindingPattern(parent.name)) destructured(parent.name, origin);
+      else if (ts.isIdentifier(parent.name)) hold(scopeOf(parent), parent.name, origin);
     } else if (ts.isParameter(parent) && parent.initializer === value) {
-      if (ts.isObjectBindingPattern(parent.name)) destructured(parent.name);
-      else if (ts.isIdentifier(parent.name)) hold(parent.parent, parent.name);
+      if (ts.isObjectBindingPattern(parent.name)) destructured(parent.name, origin);
+      else if (ts.isIdentifier(parent.name)) hold(parent.parent, parent.name, origin);
     } else if (ts.isPropertyDeclaration(parent) && parent.initializer === value) {
-      if (ts.isIdentifier(parent.name)) holdField(parent, parent.name.text);
+      if (ts.isIdentifier(parent.name)) holdField(parent, parent.name.text, origin);
     } else if (
       ts.isBinaryExpression(parent) &&
       parent.right === value &&
       parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
     ) {
       const { left } = parent;
-      if (ts.isObjectLiteralExpression(left)) assigned(left);
-      else if (ts.isIdentifier(left)) hold(declaringScope(parent, left.text), left);
+      if (ts.isObjectLiteralExpression(left)) assigned(left, origin);
+      else if (ts.isIdentifier(left)) hold(declaringScope(parent, left.text), left, origin);
       else if (ts.isPropertyAccessExpression(left) && left.expression.kind === ts.SyntaxKind.ThisKeyword) {
-        holdField(parent, left.name.text);
+        holdField(parent, left.name.text, origin);
       }
     }
   };
+  /** A read of the object itself: a member of it, or whatever takes it. */
+  const used = (object: ts.Expression, origin: Origin, access?: string) => {
+    const member = memberRead(object);
+    if (member) {
+      const named = access ? { access: `${access}.${member.property}` } : {};
+      add({ property: member.property, ...named }, member.node, origin);
+    } else taken(object, origin);
+  };
+
+  /** `withLDConsumer` passes the flag object as the `flags` prop. */
+  const consumed = (component: ts.FunctionLikeDeclaration) => {
+    const props = component.parameters[0]?.name;
+    if (!props) return;
+    if (ts.isObjectBindingPattern(props)) {
+      for (const element of props.elements) {
+        const key = element.propertyName ?? element.name;
+        if (!ts.isIdentifier(key) || key.text !== "flags") continue;
+        if (ts.isIdentifier(element.name)) hold(component, element.name, CERTAIN);
+        else if (ts.isObjectBindingPattern(element.name)) destructured(element.name, CERTAIN);
+      }
+    } else if (ts.isIdentifier(props)) {
+      const visit = (node: ts.Node): void => {
+        if (ts.isPropertyAccessExpression(node) && node.name.text === "flags") {
+          if (ts.isIdentifier(node.expression) && node.expression.text === props.text) {
+            const { object, origin } = wrapped(node);
+            used(object, origin, `${props.text}.flags`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      if (component.body) visit(component.body);
+    }
+  };
+
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
-      const call = calledName(node);
-      if (call && (methods.includes(call.name) || (call.plain && wrappers.has(call.name)))) {
-        const object = wrapped(node);
-        const member = memberRead(object);
-        if (member) {
-          out.push({ read: { property: member.property, line: lineOf(member.node) }, node: member.node });
-        } else taken(object);
+      const component = consumer(node);
+      if (component) consumed(component);
+      const given = flagCall(node);
+      if (given !== "no") {
+        const { object, origin } = wrapped(node, given === "maybe" ? { ...CERTAIN, uncertain: true } : CERTAIN);
+        used(object, origin);
       }
     }
     ts.forEachChild(node, visit);
@@ -234,39 +302,38 @@ export function flagReadNodes(sf: ts.SourceFile, methods: string[], wrappers = n
   visit(sf);
 
   // One walk for all of those variables, with the ones in sight at each node.
-  const inSight = new Map<string, ts.Identifier>();
-  const read = (object: ts.Expression, name: string) => {
-    const member = memberRead(object);
+  const inSight = new Map<string, { name: ts.Identifier; origin: Origin }>();
+  const read = (node: ts.Expression, from: Origin, name: string) => {
+    const { object, origin } = wrapped(node, from);
     const parent = object.parent;
-    if (member) {
-      const access = `${name}.${member.property}`;
-      out.push({ read: { property: member.property, access, line: lineOf(member.node) }, node: member.node });
-    } else if (
+    if (memberRead(object)) used(object, origin, name);
+    else if (
       ts.isVariableDeclaration(parent) &&
       parent.initializer === object &&
       ts.isObjectBindingPattern(parent.name)
     ) {
-      destructured(parent.name);
+      destructured(parent.name, origin);
     }
   };
   /** The fields of the classes around the walk. */
-  let inClass = new Set<string>();
+  let inClass = new Map<string, Origin>();
   const walk = (node: ts.Node): void => {
-    const hidden: Array<[string, ts.Identifier | undefined]> = [];
-    const see = (name: string, declaration: ts.Identifier | undefined) => {
+    const hidden: Array<[string, { name: ts.Identifier; origin: Origin } | undefined]> = [];
+    const see = (name: string, holder: { name: ts.Identifier; origin: Origin } | undefined) => {
       hidden.push([name, inSight.get(name)]);
-      if (declaration) inSight.set(name, declaration);
+      if (holder) inSight.set(name, holder);
       else inSight.delete(name);
     };
     if (inSight.size > 0) for (const name of boundNames(node)) if (inSight.has(name)) see(name, undefined);
-    for (const [name, declaration] of held.get(node) ?? []) see(name, declaration);
-    const declaration = ts.isIdentifier(node) ? inSight.get(node.text) : undefined;
-    if (declaration && node !== declaration) read(wrapped(node as ts.Identifier), (node as ts.Identifier).text);
+    for (const [name, holder] of held.get(node) ?? []) see(name, holder);
+    const holder = ts.isIdentifier(node) ? inSight.get(node.text) : undefined;
+    if (holder && node !== holder.name) read(node as ts.Identifier, holder.origin, (node as ts.Identifier).text);
     else if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
-      if (inClass.has(node.name.text)) read(wrapped(node), `this.${node.name.text}`);
+      const origin = inClass.get(node.name.text);
+      if (origin) read(node, origin, `this.${node.name.text}`);
     }
     const outer = inClass;
-    if (ts.isClassLike(node)) inClass = fields.get(node) ?? new Set();
+    if (ts.isClassLike(node)) inClass = fields.get(node) ?? new Map();
     ts.forEachChild(node, walk);
     inClass = outer;
     for (const [name, before] of hidden.reverse()) {
@@ -279,6 +346,10 @@ export function flagReadNodes(sf: ts.SourceFile, methods: string[], wrappers = n
 }
 
 /** Reads of the object a configured method returns when it is called without arguments. */
-export function flagObjectReads(sf: ts.SourceFile, methods: string[], wrappers?: Set<string>): FlagObjectRead[] {
-  return flagReadNodes(sf, methods, wrappers).map((r) => r.read);
+export function flagObjectReads(
+  sf: ts.SourceFile,
+  methods: string[],
+  flagCall?: (call: ts.CallExpression) => FlagCall,
+): FlagObjectRead[] {
+  return flagReadNodes(sf, methods, flagCall).map((r) => r.read);
 }
