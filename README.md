@@ -390,9 +390,9 @@ Known limits:
 - A failure of a whole package (a panic after its tests, `TestMain`) is not
   told apart when the package already had a known failure.
 - Other languages inside the module (`static/app.js`, `.ini`, `.properties`)
-  are not scanned by default: add them with `include`
-  (`include: ["static/**/*.js", "**/*.{ini,properties}"]`) or give them their
-  own project.
+  are not scanned by default: add them with the top-level `include`
+  (`include: ["static/**/*.js", "**/*.{ini,properties}"]`, relative to each
+  project's path) or give them their own project.
 
 ### LaunchDarkly
 

@@ -67,7 +67,7 @@ describe("a package that failed as a whole at the baseline", () => {
     expect(messages.join()).not.toContain("no longer runs");
   });
 
-  it("still fails when it fails as a whole again, after its tests", () => {
+  it("is a known failure when it fails as a whole again, after its tests", () => {
     // TestMain: every test passes, then the package fails.
     const c = compare(results(event("start"), ...test("TestA", "pass"), event("fail")));
     expect(c.removed).toEqual([]);

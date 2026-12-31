@@ -56,17 +56,16 @@ describe("go-service fixture", () => {
   });
 
   it.each([
-    ["static/app.js", 'const on = flags["new-checkout"];\n'],
+    ["static/js/app.js", 'const on = flags["new-checkout"];\n'],
     ["app.ini", "new-checkout = true\n"],
-    ["app.properties", "new-checkout=true\n"],
-  ])("fails on a leftover in %s only once `include` names it", async (rel, text) => {
-    const include: string[] = [];
-    const run = removal("go-service", FLAG, (config) => config.include.push(...include));
-    await run.baseline({ checks: false });
-    run.applyAfter();
+    ["config/app.properties", "new-checkout=true\n"],
+  ])("fails on a leftover in %s only once the top-level `include` names it", async (rel, text) => {
+    const run = await removed();
     run.write(rel, text);
     expect(status(await run.verify(["build", "tests"])).leftovers).toBe("pass");
-    include.push(rel);
+    // The globs of the README's Go section.
+    const config = fs.readFileSync(path.join(run.dir, "flagrm.config.yaml"), "utf8");
+    run.write("flagrm.config.yaml", `${config}\ninclude: ["static/**/*.js", "**/*.{ini,properties}"]\n`);
     const report = await run.verify(["build", "tests"]);
     expect(status(report).leftovers).toBe("fail");
     expect(findings(report, "leftovers").join()).toContain(rel);
