@@ -87,6 +87,14 @@ function compilerFindings(v: VerifyContext): { findings: CheckFinding[]; summary
       });
       continue;
     }
+    if (result.unchecked) {
+      unchecked.set(result.unchecked, [...(unchecked.get(result.unchecked) ?? []), ctx.name]);
+      findings.push({
+        severity: "info",
+        message: `compiler diagnostics skipped: ${result.unchecked}`,
+        project: ctx.name,
+      });
+    }
     for (const d of result.diagnostics) {
       count++;
       findings.push({

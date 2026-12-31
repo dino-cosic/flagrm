@@ -13,6 +13,7 @@ import { SOURCE_IGNORE_GLOBS } from "../../core/scan.js";
 import { relativePath } from "../../core/util.js";
 import { discoverGeneric } from "../generic/discover.js";
 import { mypyChecksUntyped, pythonCommands } from "./commands.js";
+import { pythonUnusedDiagnostics } from "./unused.js";
 
 const GLOBS = ["**/*.py", "**/*.{html,jinja,jinja2,j2}", "**/*.{json,yaml,yml,toml,ini,cfg}", "**/.env", "**/.env.*"];
 
@@ -87,4 +88,5 @@ export const pythonAdapter: Adapter = {
     const { file, option } = results(ctx.config.root, ctx.root, ctx.name);
     return { build, ...(test ? { test: `${test} ${option}`, testResults: file } : {}) };
   },
+  unusedDiagnostics: (ctx, input) => pythonUnusedDiagnostics(ctx, input),
 };
