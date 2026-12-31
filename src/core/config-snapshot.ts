@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import picomatch from "picomatch";
 import YAML from "yaml";
 import type { Adapter, ProjectContext, Workspace } from "./adapter.js";
 import type { CheckId, CommandSnapshot, ConfigSnapshot } from "./types.js";
@@ -134,7 +135,7 @@ export function configChanges(before: ConfigSnapshot | undefined, now: ConfigSna
           message: `${kind} command changed since the baseline: ${quote(a?.command)} → ${quote(b?.command)}`,
         });
       }
-      const changed = changedFiles(a?.files ?? [], b?.files ?? []);
+      const changed = changedFiles(a?.files ?? [], b?.files ?? [], was?.testResults);
       if (changed.length) {
         changes.push({
           check,
@@ -179,7 +180,21 @@ export function scanConfigChanged(before: ConfigSnapshot | undefined, root: stri
 
 const quote = (text: string | undefined) => (text === undefined ? "(none)" : `\`${text}\``);
 
-function changedFiles(a: CommandSnapshot["files"], b: CommandSnapshot["files"]): string[] {
+/**
+ * The files that differ. Not the results files under `.flagrm/`, which every
+ * run writes: those below `test-results/`, and what `testResults` names there.
+ * Anything else in `.flagrm/` a command names is compared: it is outside the
+ * tree fingerprint, so nothing else would tell that it changed.
+ */
+function changedFiles(
+  before: CommandSnapshot["files"],
+  now: CommandSnapshot["files"],
+  testResults: string | undefined,
+): string[] {
+  const named = testResults?.startsWith(".flagrm/") ? picomatch(testResults, { dot: true }) : undefined;
+  const isResults = (file: string) => file.startsWith(".flagrm/test-results/") || (named?.(file) ?? false);
+  const a = before.filter((f) => !isResults(f.path));
+  const b = now.filter((f) => !isResults(f.path));
   const hashes = new Map(a.map((f) => [f.path, f.sha256]));
   const out = new Set<string>();
   for (const f of b) if (hashes.get(f.path) !== f.sha256) out.add(f.path);

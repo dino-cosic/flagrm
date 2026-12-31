@@ -10,6 +10,8 @@ contain breaking changes.
 
 ### Fixed
 
+- `verify` no longer warns that a results file of the default Jest or Vitest
+  test command, under `.flagrm/test-results/`, changed since the baseline.
 - `verify` lists a deleted test under `deleted` also when its name in the
   results joins several titles (Vitest's `Cart > old flow`, a Jest test in
   nested `describe` blocks) or another test's name starts with it, in
