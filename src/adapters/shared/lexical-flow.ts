@@ -157,6 +157,9 @@ function flagMatcher(flags: FlagRef[]): FlagMatcher {
 /** A name before `(`: a call of it, or its declaration. */
 const CALLED = /(?<![\w$])([\p{ID_Continue}$]+)\s*\(/gu;
 
+/** A generic declaration's name (Python's `def on[T](`), which no `(` follows. */
+const GENERIC_DEF = /(?<![\w$.])def\s+([\p{ID_Continue}]+)\s*\[/gu;
+
 /** A file's {@link CALLED} matches by name, so that following many wrappers doesn't read it once for each. */
 function byName(f: Source): Map<string, RegExpExecArray[]> {
   const out = new Map<string, RegExpExecArray[]>();
@@ -369,6 +372,9 @@ function declarations(files: Source[]): Map<string, number> {
       if (word ? NOT_A_DECLARATION.has(word) : !/[)\]>*]$/.test(before)) continue;
       const close = f.pairs[m.index + m[0].length - 1];
       if (close !== -1 && hasBody(f, close + 1)) count.set(m[1], (count.get(m[1]) ?? 0) + 1);
+    }
+    for (const m of f.text.matchAll(GENERIC_DEF)) {
+      if (f.code[m.index]) count.set(m[1], (count.get(m[1]) ?? 0) + 1);
     }
   }
   return count;

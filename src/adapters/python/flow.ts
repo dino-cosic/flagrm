@@ -37,8 +37,8 @@ function kindAt(lines: PythonLine[], at: number): FlowTarget["kind"] {
 const ASSIGNMENT = /^(self\.)?([A-Za-z_]\w*)\s*(?::[\w.[\]|,"' \t\n]+)?=$/;
 const ASSIGNMENT_EXPRESSION = /^(?:if|elif|while)\s+([A-Za-z_]\w*)\s*:=$/;
 
-/** A header's name; Python's syntax leaves only its parameters and return type up to the `:`. */
-const DEF = /^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/;
+/** A header's name, before its type or other parameters; Python's syntax leaves only those and a return type up to the `:`. */
+const DEF = /^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*[([]/;
 /** Between a one-line def's parameters and its `return`. */
 const ONE_LINE_RETURN = /\)\s*(?:->[^:]*)?:\s*return$/;
 const DOCSTRING = /^[rRuU]?(?:"""[\s\S]*"""|'''[\s\S]*'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')$/;

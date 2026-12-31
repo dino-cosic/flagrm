@@ -179,6 +179,20 @@ describe("python value flow: wrappers", () => {
     ]);
   });
 
+  it("takes a generic def for a wrapper, follows its calls and counts its declarations", () => {
+    expect(one("def on[T]() -> bool:", `    return ${call}`, "", "express = on()")).toEqual([
+      "method on new-checkout",
+      "property express new-checkout",
+    ]);
+    expect(one(`def on[T: (int, str)](): return ${call}`)).toEqual(["method on new-checkout"]);
+    expect(
+      one("class A:", "    def on[T](self):", `        return ${call}`, "class B:", "    def on[T](self): pass"),
+    ).toEqual(["method on new-checkout ambiguous"]);
+    expect(one("def on():", `    return ${call}`, "class B:", "    def on[T](self): pass")).toEqual([
+      "method on new-checkout ambiguous",
+    ]);
+  });
+
   it("does not count a docstring as part of the body", () => {
     expect(
       one(
