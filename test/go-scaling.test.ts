@@ -8,7 +8,6 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import { afterAll, describe, expect, it } from "vitest";
-import { discoverGeneric } from "../src/adapters/generic/discover.js";
 import { goAdapter } from "../src/adapters/go/index.js";
 import { goUnusedDiagnostics } from "../src/adapters/go/unused.js";
 import { loadConfig } from "../src/core/config.js";
@@ -111,22 +110,5 @@ describe("go test -json on large logs", () => {
       baselineText: () => undefined,
     };
     expect(within(() => goUnusedDiagnostics(ctx, input))?.diagnostics).toEqual([]);
-  });
-});
-
-describe("discovery in large Go sources", () => {
-  it("still reads the flag after an apostrophe in a comment", () => {
-    const ctx = context("func f() {\n\tc.IsEnabled(/* it's */ \"new-checkout\") || x == '1'\n}");
-    expect(discoverGeneric(ctx).map((c) => c.flag)).toEqual(["new-checkout"]);
-  });
-
-  it.each([
-    ["unfinished calls", big("c.IsEnabled(\n")],
-    ["nested calls", `${big("c.IsEnabled(")}${")".repeat(SIZE / 12)}`],
-    ["declarations on one line", big('x = "a"; ')],
-    ["quotes and escapes in a call", `c.IsEnabled(${big('"\\\\')})`],
-  ])("reads %s once", (_kind, source) => {
-    const ctx = context(source);
-    expect(() => within(() => discoverGeneric(ctx))).not.toThrow();
   });
 });

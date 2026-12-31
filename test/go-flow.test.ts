@@ -94,6 +94,13 @@ describe("Go value flow", () => {
     expect(names(body)).toEqual(["method NewFlow"]);
   });
 
+  it("reads the statement around a comma as Go does", () => {
+    expect(inFunc(`a, b := 1, ${EVAL}`)).toEqual([]);
+    expect(inFunc('on, err := client.BoolVariation("new-checkout", ctx, false)')).toEqual(["local on"]);
+    expect(inFunc(`enabled := wrap(1, ${EVAL})`)).toEqual([]);
+    expect(inFunc(`cfg := Config{Retries: 3, enabled: ${EVAL}}`)).toEqual(["field enabled"]);
+  });
+
   it("follows a wrapper once more", () => {
     const body = `func (s *Service) NewFlow() bool { return ${EVAL} }\n\nfunc f(s *Service) {\n\tfast := s.NewFlow()\n}`;
     expect(names(body)).toEqual(["method NewFlow", "local fast"]);
