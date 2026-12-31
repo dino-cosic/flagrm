@@ -214,3 +214,61 @@ describe("the app's hooks through list and verify", () => {
     expect((await leftovers("new-checkout", GONE)).status).toBe("pass");
   });
 });
+
+describe("defaults beside a flag object", () => {
+  const API = 'export const checkout = () => boolVariation("new-checkout");\n';
+  const GONE = { "api/checkout.ts": "export const checkout = () => 2;\n" };
+
+  it.each([
+    ["before the spread", "const f = { newCheckout: false, ...useFlags() };"],
+    ["in the other branch", "const f = ready ? useFlags() : { newCheckout: false };"],
+    ["after `??`", "const f = useFlags() ?? { newCheckout: false };"],
+    ["after `||`", "const f = useFlags() || { newCheckout: false };"],
+  ])("don't hide the flag when %s", async (_name, line) => {
+    repository({ "api/checkout.ts": API, "web/b.ts": `${line}\nf.newCheckout;\n` });
+    expect(await flags()).toEqual([["new-checkout", "api web"]]);
+    expect((await leftovers("new-checkout", GONE)).found).toEqual(["fail web/b.ts"]);
+  });
+
+  it("replace the flag when set after the spread", async () => {
+    repository({
+      "api/checkout.ts": API,
+      "web/b.ts": "const f = { ...useFlags(), newCheckout: true };\nf.newCheckout;\n",
+    });
+    expect(await flags()).toEqual([["new-checkout", "api"]]);
+    expect((await leftovers("new-checkout", GONE)).status).toBe("pass");
+  });
+
+  it.each([
+    ["before the spread", "const f = { newCheckout: 'x', ...useFlags() };"],
+    ["in the other branch", "const f = ready ? useFlags() : { newCheckout: 0 };"],
+  ])("leave a name with another value unlisted, but failing, when %s", async (_name, line) => {
+    repository({ "api/checkout.ts": API, "web/b.ts": `${line}\nf.newCheckout;\n` });
+    expect(await flags()).toEqual([["new-checkout", "api"]]);
+    expect((await leftovers("new-checkout", GONE)).found).toEqual(["fail web/b.ts"]);
+  });
+
+  it.each([
+    ["on the right of `??`", "export const h = () => props.flags ?? useFlags();\n"],
+    ["on the right of `||`", "export const h = () => cached() || useFlags();\n"],
+    ["a branch", "export const h = () => (ready ? useFlags() : other);\n"],
+  ])("a hook with the flag object %s fails leftovers without being listed", async (_name, hook) => {
+    repository({
+      "api/checkout.ts": API,
+      "web/a.ts": hook,
+      "web/b.ts": 'import { h } from "./a";\nh().newCheckout;\n',
+    });
+    expect(await flags()).toEqual([["new-checkout", "api"]]);
+    expect((await leftovers("new-checkout", GONE)).found).toEqual(["fail web/b.ts"]);
+  });
+
+  it("don't make a flag of what a hook's comparison returns", async () => {
+    const hook = "export const same = () => useFlags() === other;\n";
+    repository({
+      "api/checkout.ts": API,
+      "web/a.ts": hook,
+      "web/b.ts": 'import { same } from "./a";\nsame().length2;\n',
+    });
+    expect(await flags()).toEqual([["new-checkout", "api"]]);
+  });
+});

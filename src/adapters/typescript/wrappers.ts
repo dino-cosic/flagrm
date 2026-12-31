@@ -4,7 +4,8 @@
  * (`const useAppFlags = () => useFlags()`). A call is followed to what its
  * name is bound to: a declaration of the file, else what it imports. Through
  * a path alias or a workspace package, the one file that exports the name is
- * taken; a dependency, or a name bound to nothing, gives nothing.
+ * taken; a dependency, or a name bound to nothing, gives nothing. A function
+ * that may return something else instead only `maybe` gives a flag object.
  */
 
 import path from "node:path";
@@ -13,8 +14,11 @@ import { memo } from "../../core/memo.js";
 import { returnedValue } from "./holders.js";
 import type { Modules } from "./modules.js";
 
+/** `yes`; `maybe`, when the function may return something else instead; `no`. */
+export type FlagCall = "yes" | "maybe" | "no";
+
 export interface FlagCalls {
-  of(call: ts.CallExpression, file: string): boolean;
+  of(call: ts.CallExpression, file: string): FlagCall;
   /** Whether `text` could call one of the app's functions. */
   mentions(text: string): boolean;
 }
@@ -109,8 +113,11 @@ function returned(fn: ts.Node): ts.Expression | undefined {
   return declaration.name.text === last.expression.text ? declaration.initializer : undefined;
 }
 
-/** The call whose result `value` hands on, if it is one. */
-function handedOn(value: ts.Expression): ts.CallExpression | undefined {
+/**
+ * The calls whose result `value` may hand on. `instead`: something else may be
+ * returned in its place (the right side of `??` and `||`, a branch).
+ */
+function handedOn(value: ts.Expression, instead = false): Array<{ call: ts.CallExpression; instead: boolean }> {
   let e = value;
   for (;;) {
     if (
@@ -121,13 +128,15 @@ function handedOn(value: ts.Expression): ts.CallExpression | undefined {
       ts.isSatisfiesExpression(e)
     ) {
       e = e.expression;
+    } else if (ts.isConditionalExpression(e)) {
+      return [...handedOn(e.whenTrue, true), ...handedOn(e.whenFalse, true)];
     } else if (
       ts.isBinaryExpression(e) &&
       (e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
         e.operatorToken.kind === ts.SyntaxKind.BarBarToken)
-    )
-      e = e.left;
-    else return ts.isCallExpression(e) ? e : undefined;
+    ) {
+      return [...handedOn(e.left, instead), ...handedOn(e.right, true)];
+    } else return ts.isCallExpression(e) ? [{ call: e, instead }] : [];
   }
 }
 
@@ -149,31 +158,35 @@ export function flagCalls(
   const names = new Set<string>();
   let anyDefault = false;
 
-  const of = (call: ts.CallExpression, file: string, depth = 0): boolean => {
-    if (call.arguments.length > 0) return false;
+  const of = (call: ts.CallExpression, file: string, depth = 0): FlagCall => {
+    if (call.arguments.length > 0) return "no";
     const callee = call.expression;
     if (ts.isIdentifier(callee)) {
-      if (methods.includes(callee.text)) return true;
+      if (methods.includes(callee.text)) return "yes";
       const binding = lookup(call, callee.text);
-      return binding !== undefined && follow(binding, file, depth);
+      return binding ? follow(binding, file, depth) : "no";
     }
-    if (!ts.isPropertyAccessExpression(callee)) return false;
+    if (!ts.isPropertyAccessExpression(callee)) return "no";
     const name = callee.name.text;
-    if (methods.includes(name)) return true;
+    if (methods.includes(name)) return "yes";
     const object = ts.isIdentifier(callee.expression) ? lookup(call, callee.expression.text) : undefined;
-    return object?.kind === "import" && object.name === "*" && imported(file, { ...object, name }, depth);
+    return object?.kind === "import" && object.name === "*" ? imported(file, { ...object, name }, depth) : "no";
   };
 
-  const follow = (binding: Binding, file: string, depth: number): boolean => {
+  const follow = (binding: Binding, file: string, depth: number): FlagCall => {
     if (binding.kind === "fn") return wrapper(binding.fn, file, depth);
-    return binding.kind === "import" && imported(file, binding, depth);
+    return binding.kind === "import" ? imported(file, binding, depth) : "no";
   };
 
-  const wrapper = (fn: ts.Node, file: string, depth: number): boolean => {
-    if (depth >= MAX_DEPTH) return false;
-    const value = returned(fn);
-    const call = value && handedOn(value);
-    return call !== undefined && of(call, file, depth + 1);
+  const wrapper = (fn: ts.Node, file: string, depth: number): FlagCall => {
+    const value = depth < MAX_DEPTH ? returned(fn) : undefined;
+    let found: FlagCall = "no";
+    for (const { call, instead } of value ? handedOn(value) : []) {
+      const given = of(call, file, depth + 1);
+      if (given === "yes" && !instead) return "yes";
+      if (given !== "no") found = "maybe";
+    }
+    return found;
   };
 
   /** The source file at `base`, as an import specifier may name it. */
@@ -215,14 +228,14 @@ export function flagCalls(
     binding: { from: string; name: string },
     depth: number,
     seen = new Set<string>(),
-  ): boolean => {
+  ): FlagCall => {
     let target = resolve(file, binding.from);
     // Every file has its own default export: the name says nothing about which.
     if (!target && binding.name !== "default" && names.has(binding.name) && modules.isOwn(binding.from)) {
       const found = declaring(binding.name);
       if (found.length === 1) target = found[0];
     }
-    if (!target) return false;
+    if (!target) return "no";
     // Only a search that starts here is complete: one on the way may have met a cycle.
     const key = seen.size === 0 ? `${target}\0${binding.name}\0${depth}` : undefined;
     const known = key === undefined ? undefined : exports.get(key);
@@ -232,17 +245,17 @@ export function flagCalls(
     return found;
   };
   /** What was found for an export, so a file is read once however often it is called. */
-  const exports = new Map<string, boolean>();
+  const exports = new Map<string, FlagCall>();
 
   /** Whether calling what `file` exports as `name` gives a flag object. */
-  const exported = (file: string, name: string, depth: number, seen: Set<string>): boolean => {
+  const exported = (file: string, name: string, depth: number, seen: Set<string>): FlagCall => {
     const key = `${file}\0${name}`;
-    if (seen.has(key)) return false;
+    if (seen.has(key)) return "no";
     seen.add(key);
     const sf = parse(file);
-    const local = (own: string): boolean => {
+    const local = (own: string): FlagCall => {
       const binding = bindingsOf(sf).get(own);
-      if (!binding) return false;
+      if (!binding) return "no";
       return binding.kind === "import" ? imported(file, binding, depth, seen) : follow(binding, file, depth);
     };
     const stars: string[] = [];
@@ -273,10 +286,11 @@ export function flagCalls(
       }
     }
     for (const from of stars) {
-      if (imported(file, { from, name }, depth, seen)) return true;
+      const found = imported(file, { from, name }, depth, seen);
+      if (found !== "no") return found;
     }
     // CommonJS: `module.exports = { useAppFlags }`.
-    return /\bmodule\.exports\b|\bexports\./.test(sources.get(file) ?? "") && local(name);
+    return /\bmodule\.exports\b|\bexports\./.test(sources.get(file) ?? "") ? local(name) : "no";
   };
 
   const mentions = (text: string): boolean => {
@@ -293,17 +307,17 @@ export function flagCalls(
       let fn: ts.Node | undefined;
       if (ts.isFunctionDeclaration(node)) {
         [name, fn] = [node.name, node];
-        if (hasModifier(node, ts.SyntaxKind.DefaultKeyword) && wrapper(node, file, 0)) anyDefault = true;
+        if (hasModifier(node, ts.SyntaxKind.DefaultKeyword) && wrapper(node, file, 0) !== "no") anyDefault = true;
       } else if (ts.isVariableDeclaration(node)) [name, fn] = [node.name, node.initializer];
       else if (ts.isExportAssignment(node)) {
         const value = node.expression;
-        const given = ts.isIdentifier(value) ? names.has(value.text) : wrapper(value, file, 0);
+        const given = ts.isIdentifier(value) ? names.has(value.text) : wrapper(value, file, 0) !== "no";
         anyDefault ||= given;
       } else if (ts.isExportSpecifier(node) && node.propertyName && names.has(node.propertyName.text)) {
         if (node.name.text === "default") anyDefault = true;
         else names.add(node.name.text);
       }
-      if (name && fn && ts.isIdentifier(name) && !methods.includes(name.text) && wrapper(fn, file, 0)) {
+      if (name && fn && ts.isIdentifier(name) && !methods.includes(name.text) && wrapper(fn, file, 0) !== "no") {
         names.add(name.text);
       }
       ts.forEachChild(node, visit);

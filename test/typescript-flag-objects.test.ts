@@ -169,8 +169,12 @@ describe("an expression that hands the object on", () => {
   });
 
   it("doesn't take the other properties of a literal for flags", async () => {
-    const code = "const f = { ...useFlags(), title: 'x' }; f.title; const g = ok ? useFlags() : { count: 0 }; g.count;";
+    const code = "const f = { ...useFlags(), title: 'x' }; f.title;";
     expect(await one(code)).toEqual(NOTHING);
+  });
+
+  it("is unsure of a key another object brings along", async () => {
+    expect(await one("const g = ok ? useFlags() : { count: 0 }; g.count;")).toEqual(unsure("count"));
   });
 
   it("doesn't take an object that only has a property of that name", async () => {

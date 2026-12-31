@@ -6,7 +6,7 @@
 
 import ts from "typescript";
 import { memo } from "../../core/memo.js";
-import { lookup, patternNames } from "./wrappers.js";
+import { type FlagCall, lookup, patternNames } from "./wrappers.js";
 
 export { camelKey } from "../../core/flag-words.js";
 
@@ -34,34 +34,37 @@ const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 /** What is known about an expression that may hold a flag object. */
 interface Origin {
   uncertain: boolean;
-  /** Properties an object literal around it sets itself: those are no flags. */
+  /** Properties an object literal sets after spreading it: those are no flags. */
   own: ReadonlySet<string>;
+  /** Properties another object brings along with a value no flag has: they may be no flags. */
+  doubtful: ReadonlySet<string>;
 }
 
-const CERTAIN: Origin = { uncertain: false, own: new Set() };
+const CERTAIN: Origin = { uncertain: false, own: new Set(), doubtful: new Set() };
 
-/** An object literal's own property names, and whether it spreads anything but `except`. */
-function ownProperties(literal: ts.ObjectLiteralExpression, except?: ts.Node): { own: string[]; spreads: boolean } {
-  const own: string[] = [];
-  let spreads = false;
-  for (const property of literal.properties) {
-    if (ts.isSpreadAssignment(property)) spreads ||= property !== except;
-    else if (property.name && (ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name))) {
-      own.push(property.name.text);
-    }
-  }
-  return { own, spreads };
+/** The names `literal` sets to something other than `true` or `false`, which a flag's default wouldn't be. */
+function otherValues(properties: readonly ts.ObjectLiteralElementLike[]): string[] {
+  return properties.flatMap((property) => {
+    const { name } = property;
+    if (!name || !(ts.isIdentifier(name) || ts.isStringLiteralLike(name))) return [];
+    const value = ts.isPropertyAssignment(property) ? property.initializer.kind : undefined;
+    return value === ts.SyntaxKind.TrueKeyword || value === ts.SyntaxKind.FalseKeyword ? [] : [name.text];
+  });
 }
 
-/** The other side of a condition that can't hold flags of its own: `{}`, `undefined`, `null` or a literal. */
-function fallback(other: ts.Expression): { own: string[]; plain: boolean } {
+/**
+ * The object a flag object may be replaced by: the names it brings along, and
+ * whether it is plain, so that it holds no flags of its own (`{…}`,
+ * `undefined`, `null`).
+ */
+function fallback(other: ts.Expression): { doubtful: string[]; plain: boolean } {
   let e = other;
   while (ts.isParenthesizedExpression(e) || ts.isAsExpression(e)) e = e.expression;
   if (ts.isObjectLiteralExpression(e)) {
-    const { own, spreads } = ownProperties(e);
-    return { own, plain: !spreads };
+    return { doubtful: otherValues(e.properties), plain: !e.properties.some(ts.isSpreadAssignment) };
   }
-  return { own: [], plain: e.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(e) && e.text === "undefined") };
+  const nothing = e.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(e) && e.text === "undefined");
+  return { doubtful: [], plain: nothing };
 }
 
 /**
@@ -73,19 +76,25 @@ function wrapped(node: ts.Expression, origin: Origin = CERTAIN): { object: ts.Ex
   let outer = node;
   let uncertain = origin.uncertain;
   const own = new Set(origin.own);
+  const doubtful = new Set(origin.doubtful);
   for (;;) {
     const parent = outer.parent;
     if (ts.isSpreadAssignment(parent)) {
-      const literal = parent.parent;
-      const properties = ownProperties(literal, parent);
-      for (const name of properties.own) own.add(name);
-      uncertain ||= properties.spreads;
-      outer = literal;
+      const { properties } = parent.parent;
+      const at = properties.indexOf(parent);
+      // Set after the spread, a property replaces the flag; before it, the flag replaces the property.
+      for (const property of properties.slice(at + 1)) {
+        const { name } = property;
+        if (name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name))) own.add(name.text);
+      }
+      for (const name of otherValues(properties.slice(0, at))) doubtful.add(name);
+      uncertain ||= properties.some((p) => p !== parent && ts.isSpreadAssignment(p));
+      outer = parent.parent;
       continue;
     }
     if (ts.isConditionalExpression(parent) && parent.condition !== outer) {
       const other = fallback(parent.whenTrue === outer ? parent.whenFalse : parent.whenTrue);
-      for (const name of other.own) own.add(name);
+      for (const name of other.doubtful) doubtful.add(name);
       uncertain ||= !other.plain;
     } else if (
       ts.isBinaryExpression(parent) &&
@@ -93,7 +102,8 @@ function wrapped(node: ts.Expression, origin: Origin = CERTAIN): { object: ts.Ex
         parent.operatorToken.kind === ts.SyntaxKind.BarBarToken)
     ) {
       // On the right it only takes the place of something else.
-      uncertain ||= parent.right === outer;
+      if (parent.right === outer) uncertain = true;
+      else for (const name of fallback(parent.right).doubtful) doubtful.add(name);
     } else if (
       !(
         ts.isParenthesizedExpression(parent) ||
@@ -103,7 +113,7 @@ function wrapped(node: ts.Expression, origin: Origin = CERTAIN): { object: ts.Ex
         ts.isSatisfiesExpression(parent)
       )
     ) {
-      return { object: outer, origin: { uncertain, own } };
+      return { object: outer, origin: { uncertain, own, doubtful } };
     }
     outer = parent as ts.Expression;
   }
@@ -154,14 +164,14 @@ function declaringScope(node: ts.Node, name: string): ts.Node {
 /** Calls of a configured method without arguments, and nothing else. */
 const methodCalls =
   (methods: string[]) =>
-  (call: ts.CallExpression): boolean => {
+  (call: ts.CallExpression): FlagCall => {
     const callee = call.expression;
     const name = ts.isPropertyAccessExpression(callee)
       ? callee.name.text
       : ts.isIdentifier(callee)
         ? callee.text
         : undefined;
-    return call.arguments.length === 0 && name !== undefined && methods.includes(name);
+    return call.arguments.length === 0 && name !== undefined && methods.includes(name) ? "yes" : "no";
   };
 
 /** The function component `withLDConsumer()(component)` wraps, when it is in the file. */
@@ -184,13 +194,14 @@ function consumer(call: ts.CallExpression): ts.FunctionLikeDeclaration | undefin
 export function flagReadNodes(
   sf: ts.SourceFile,
   methods: string[],
-  flagCall: (call: ts.CallExpression) => boolean = methodCalls(methods),
+  flagCall: (call: ts.CallExpression) => FlagCall = methodCalls(methods),
 ): FlagReadNode[] {
   const out: FlagReadNode[] = [];
   const lineOf = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
   const add = (read: Omit<FlagObjectRead, "line">, node: FlagReadNode["node"], origin: Origin) => {
     if (origin.own.has(read.property)) return;
-    out.push({ read: { ...read, line: lineOf(node), ...(origin.uncertain ? { uncertain: true } : {}) }, node });
+    const unsure = origin.uncertain || origin.doubtful.has(read.property) ? { uncertain: true } : {};
+    out.push({ read: { ...read, line: lineOf(node), ...unsure }, node });
   };
 
   const destructured = (pattern: ts.ObjectBindingPattern, origin: Origin) => {
@@ -291,8 +302,9 @@ export function flagReadNodes(
     if (ts.isCallExpression(node)) {
       const component = consumer(node);
       if (component) consumed(component);
-      if (flagCall(node)) {
-        const { object, origin } = wrapped(node);
+      const given = flagCall(node);
+      if (given !== "no") {
+        const { object, origin } = wrapped(node, given === "maybe" ? { ...CERTAIN, uncertain: true } : CERTAIN);
         used(object, origin);
       }
     }
@@ -348,7 +360,7 @@ export function flagReadNodes(
 export function flagObjectReads(
   sf: ts.SourceFile,
   methods: string[],
-  flagCall?: (call: ts.CallExpression) => boolean,
+  flagCall?: (call: ts.CallExpression) => FlagCall,
 ): FlagObjectRead[] {
   return flagReadNodes(sf, methods, flagCall).map((r) => r.read);
 }
