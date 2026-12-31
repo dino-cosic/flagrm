@@ -29,9 +29,8 @@ deterministic definition of "done":
   agent from finishing until `verify` passes for the exact files on disk.
 
 Angular, .NET, React and Node projects work out of the box, and so do [Go](#go)
-modules and [Java](#java-and-spring) (Maven, Gradle, Spring) projects. Any other
-stack works through the generic adapter.
-[Python](#python) projects work out of the box too.
+modules, [Java](#java-and-spring) (Maven, Gradle, Spring) projects and
+[Python](#python) projects. Any other stack works through the generic adapter.
 
 > **Status:** flagrm follows semantic versioning from 1.0. See
 > [Versioning](#versioning) for what a minor release won't break.
