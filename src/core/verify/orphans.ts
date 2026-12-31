@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { workspaceText } from "../file-text.js";
 import { fileAt } from "../git.js";
-import { decoratorsAbove, lineContaining, pythonLines } from "../python-lines.js";
+import { decoratorsAbove, lineContaining, type PythonLine, pythonLines } from "../python-lines.js";
 import { commentSyntax, computeLexicalMask, escapeRegExp, isTestPath, LEX_COMMENT } from "../scan.js";
 import { SourceText } from "../source-text.js";
 import type { CheckFinding } from "../types.js";
@@ -115,11 +115,20 @@ interface Occurrences {
 }
 
 /** A Python declaration something else may call: below a decorator, a dunder or a test that pytest collects. */
-function calledFromOutside(project: string, file: string, text: string, offset: number, name: string): boolean {
+function calledFromOutside(
+  project: string,
+  file: string,
+  text: string,
+  offset: number,
+  name: string,
+  read: Map<string, PythonLine[]>,
+): boolean {
   if (!file.endsWith(".py")) return false;
   if (/^__\w+__$/.test(name)) return true;
   if (/^[Tt]est/.test(name) && isTestPath(path.relative(project, file))) return true;
-  const lines = pythonLines(text, computeLexicalMask(text, "hash"));
+  // Once for each file, however many of its declarations are asked about.
+  const lines = read.get(file) ?? pythonLines(text, computeLexicalMask(text, "hash"));
+  read.set(file, lines);
   const at = lineContaining(lines, offset);
   return at >= 0 && decoratorsAbove(lines, at).length > 0;
 }
@@ -186,6 +195,7 @@ export function orphanFindings(v: VerifyContext): CheckFinding[] {
   }
 
   const findings: CheckFinding[] = [];
+  const pythonRead = new Map<string, PythonLine[]>();
   for (const name of [...candidates].sort()) {
     const total = now.get(name) ?? 0;
     const wasTotal = total - (nowInChanged.get(name) ?? 0) + (before.get(name) ?? 0);
@@ -194,7 +204,7 @@ export function orphanFindings(v: VerifyContext): CheckFinding[] {
     const source = new SourceText(at.file, at.text);
     if (!declares(at.file, source.snippet(at.offset), name)) continue;
     const root = v.projects.find(({ ctx }) => ctx.name === at.project)?.ctx.root ?? v.root;
-    if (calledFromOutside(root, at.file, at.text, at.offset, name)) continue;
+    if (calledFromOutside(root, at.file, at.text, at.offset, name, pythonRead)) continue;
     findings.push({
       severity: "warn",
       message: `${name} is now referenced only where it is declared: delete it if only the OFF path used it`,

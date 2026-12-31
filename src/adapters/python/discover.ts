@@ -14,7 +14,7 @@ import { discoverGeneric } from "../generic/discover.js";
 const FLAG_CLASS = /^class\s+(\w*(?:flag|feature|toggle)\w*)\b/i;
 
 /** `NEW_CHECKOUT = "new-checkout"`, with or without a type; `__tablename__` and the like aren't flags. */
-const STRING_MEMBER = /^(?!__)([A-Za-z_]\w*)\s*(?::\s*[\w.[\] ]+)?=\s*(["'])([\w.:/-]{1,100})\2$/;
+const STRING_MEMBER = /^(?!__)([A-Za-z_]\w*)\s*(?::[\w.[\] \t\n]+)?=\s*(["'])([\w.:/-]{1,100})\2$/;
 
 function classMembers(ctx: ProjectContext): FlagCandidate[] {
   const out: FlagCandidate[] = [];

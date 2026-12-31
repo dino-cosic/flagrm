@@ -44,8 +44,8 @@ function sections(text: string): Map<string, string> {
   const out = new Map<string, string>();
   let name = "";
   for (const line of text.split("\n")) {
-    const header = /^\s*\[\[?\s*([^\][]+?)\s*\]\]?\s*(?:[#;].*)?$/.exec(line);
-    if (header) name = header[1];
+    const header = /^\s*\[\[?([^\][]+)\]\]?\s*(?:[#;].*)?$/.exec(line);
+    if (header) name = header[1].trim();
     if (/^\s*[#;]/.test(line)) continue;
     out.set(name, `${out.get(name) ?? ""}${line}\n`);
   }
@@ -75,13 +75,13 @@ function mypySettings(root: string): string | undefined {
 
 /** Whether mypy's configuration has it check functions without annotations. */
 export function mypyChecksUntyped(root: string): boolean {
-  return /^\s*(?:check_untyped_defs|strict)\s*[=:]\s*(?:true|1|yes|on)\b/im.test(mypySettings(root) ?? "");
+  return /^[ \t]*(?:check_untyped_defs|strict)\s*[=:]\s*(?:true|1|yes|on)\b/im.test(mypySettings(root) ?? "");
 }
 
 function typeChecker(root: string): string[] | undefined {
   const mypy = mypySettings(root);
   // `mypy .` would override the files the configuration names.
-  if (mypy !== undefined) return /^\s*(?:files|packages|modules)\s*[=:]/m.test(mypy) ? ["mypy"] : ["mypy", "."];
+  if (mypy !== undefined) return /^[ \t]*(?:files|packages|modules)[ \t]*[=:]/m.test(mypy) ? ["mypy"] : ["mypy", "."];
   if (has(root, "pyrightconfig.json") || hasSection(root, "pyproject.toml", "tool.pyright")) return ["pyright"];
   if (has(root, "ty.toml") || hasSection(root, "pyproject.toml", "tool.ty")) return ["ty", "check"];
   return undefined;
@@ -102,7 +102,8 @@ function usesPytest(root: string): boolean {
     "Pipfile",
     ...globSync(["requirements*.txt", "requirements/*.txt"], options),
   ];
-  if (manifests.some((file) => PYTEST_DEPENDENCY.test(read(root, file)?.replace(/^\s*#.*$/gm, "") ?? ""))) return true;
+  if (manifests.some((file) => PYTEST_DEPENDENCY.test(read(root, file)?.replace(/^[ \t]*#.*$/gm, "") ?? "")))
+    return true;
   return globSync("**/conftest.py", options).length > 0;
 }
 

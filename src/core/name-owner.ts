@@ -56,12 +56,13 @@ export function nameReads(
       if (!text.includes(name)) continue;
       const mask = computeLexicalMask(text, python ? "hash" : "slash");
       const lines = python ? pythonLines(text, mask) : undefined;
+      const depths = python ? bracketDepths(text, mask) : undefined;
       const source = new SourceText(file, text);
       for (const m of text.matchAll(word)) {
         if (mask[m.index] !== LEX_CODE) continue;
         const after = m.index + name.length;
         const end = lines
-          ? pythonSiteEnd(lines, text, mask, m.index, after)
+          ? pythonSiteEnd(lines, depths as Int32Array, text, m.index, after)
           : isSite(text, mask, m.index, after)
             ? statementEnd(text, mask, after)
             : undefined;
@@ -113,29 +114,35 @@ function isSite(text: string, mask: Uint8Array, start: number, after: number): b
   return false;
 }
 
+/** The bracket depth before each offset, over code. */
+function bracketDepths(text: string, mask: Uint8Array): Int32Array {
+  const out = new Int32Array(text.length + 1);
+  for (let i = 0; i < text.length; i++) {
+    const opens = mask[i] === LEX_CODE && "([{".includes(text[i]);
+    const closes = mask[i] === LEX_CODE && ")]}".includes(text[i]);
+    out[i + 1] = out[i] + (opens ? 1 : closes ? -1 : 0);
+  }
+  return out;
+}
+
 /** Where the Python declaration or assignment of the name at `start..after` ends, or undefined when it is neither. */
 function pythonSiteEnd(
   lines: PythonLine[],
+  depths: Int32Array,
   text: string,
-  mask: Uint8Array,
   start: number,
   after: number,
 ): number | undefined {
   const at = lineContaining(lines, start);
   if (at < 0) return undefined;
-  if (/\b(?:def|class)[ \t]+$/.test(text.slice(lines[at].from, start))) return lines[blockEnd(lines, at) - 1].to;
+  if (/\b(?:def|class)[ \t]+$/.test(text.slice(Math.max(lines[at].from, start - 64), start)))
+    return lines[blockEnd(lines, at) - 1].to;
   // `x =`, `x: T =` and `x :=`; a dictionary key or `if x:` has no `=` before a comma or the line's end.
   const rest = text.slice(after, lines[at].to);
   if (/^[ \t]*:=/.test(rest)) return lines[at].to;
   if (!/^[ \t]*(?:=(?!=)|:[^=,:{}\n]+=(?!=))/.test(rest)) return undefined;
   // Inside brackets it names a keyword argument or a parameter, which assigns nothing.
-  let depth = 0;
-  for (let i = lines[at].from; i < start; i++) {
-    if (mask[i] !== LEX_CODE) continue;
-    if ("([{".includes(text[i])) depth++;
-    else if (")]}".includes(text[i])) depth--;
-  }
-  return depth > 0 ? undefined : lines[at].to;
+  return depths[start] > depths[lines[at].from] ? undefined : lines[at].to;
 }
 
 /** Where the statement or body starting at `from` ends: `;` or `,` at depth 0, a closing bracket below it, or a `{` body's `}`. */

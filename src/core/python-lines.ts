@@ -4,6 +4,7 @@
  * its indentation says which block it belongs to.
  */
 
+import { memo } from "./memo.js";
 import { LEX_CODE, LEX_COMMENT, LEX_STRING } from "./scan.js";
 
 export interface PythonLine {
@@ -23,14 +24,17 @@ export function pythonLines(text: string, mask: Uint8Array): PythonLine[] {
   let depth = 0;
   let start = 0;
   let line = "";
+  // The last character of `line` that isn't space: reading the line's end each time would copy it.
+  let last = "";
   for (let i = 0; i <= text.length; i++) {
     const c = text[i];
     if (mask[i] === LEX_CODE && "([{".includes(c)) depth++;
     else if (mask[i] === LEX_CODE && ")]}".includes(c)) depth--;
-    const ends =
-      i === text.length || (c === "\n" && depth <= 0 && mask[i] !== LEX_STRING && !line.trimEnd().endsWith("\\"));
+    const ends = i === text.length || (c === "\n" && depth <= 0 && mask[i] !== LEX_STRING && last !== "\\");
     if (!ends) {
-      line += mask[i] === LEX_COMMENT && c !== "\n" ? " " : c;
+      const kept = mask[i] === LEX_COMMENT && c !== "\n" ? " " : c;
+      line += kept;
+      if (!/\s/.test(kept)) last = kept;
       continue;
     }
     const trimmed = line.trim();
@@ -44,6 +48,7 @@ export function pythonLines(text: string, mask: Uint8Array): PythonLine[] {
     }
     start = i + 1;
     line = "";
+    last = "";
     depth = Math.max(depth, 0);
   }
   return out;
@@ -61,11 +66,21 @@ export function lineContaining(lines: PythonLine[], offset: number): number {
   return hi;
 }
 
+/** For each line, the index of the statement that opens its block: found once, not once for each line asked about. */
+const parents = memo((lines: PythonLine[]) => {
+  const out = new Int32Array(lines.length);
+  const open: number[] = [];
+  lines.forEach((line, i) => {
+    while (open.length && lines[open[open.length - 1]].indent >= line.indent) open.pop();
+    out[i] = open.at(-1) ?? -1;
+    open.push(i);
+  });
+  return out;
+});
+
 /** The index of the statement that opens the block `lines[at]` is in, or -1 at module level. */
 export function enclosingLine(lines: PythonLine[], at: number): number {
-  let i = at - 1;
-  while (i >= 0 && lines[i].indent >= lines[at].indent) i--;
-  return i;
+  return parents(lines)[at];
 }
 
 /** The index after the last line of the block `lines[at]` opens. */
