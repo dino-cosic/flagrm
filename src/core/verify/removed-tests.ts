@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { flagWords, words } from "../flag-words.js";
 import { fileAt } from "../git.js";
-import { computeCodeMask, escapeRegExp, isTestPath } from "../scan.js";
+import { computeCodeMask, computeCommentMask, escapeRegExp, isTestPath } from "../scan.js";
 import type { RecordedName } from "../types.js";
 import { removedDeclaration, type TestLocation } from "./test-declarations.js";
 import { JUNIT_SEPARATOR, testKey } from "./test-results.js";
@@ -165,10 +165,14 @@ function isDeleted(name: string, keyStillRuns: boolean, files: ChangedTestFile[]
   });
 }
 
+/** A literal's content without the escapes that only depend on its quotes. */
+const unescapeQuotes = (literal: string) => literal.replace(/\\(["'`])/g, "$1");
+
 /**
  * Whether a JavaScript test is declared fewer times now. Result names join
  * the `describe` titles with Vitest's ` > ` or Jest's ` › `, and may lead
- * with the file's path.
+ * with the file's path. The title must also occur less often as a string: a
+ * test that moved into a helper or a form `JS_TEST` doesn't know is still there.
  */
 function jsDeclarationRemoved(name: string, file: ChangedTestFile): boolean {
   const titles = name.split(/ [>›] /);
@@ -177,8 +181,15 @@ function jsDeclarationRemoved(name: string, file: ChangedTestFile): boolean {
     titles.shift();
   }
   const wanted = titles.join(JUNIT_SEPARATOR);
-  const declared = (text: string) => jsTests(text).filter((t) => t === wanted).length;
-  return declared(file.now ?? "") < declared(file.before);
+  const declared = (text: string) => jsTests(text).filter((t) => unescapeQuotes(t) === wanted).length;
+  const spelled = (text: string) => {
+    const code = computeCommentMask(text);
+    return [...text.matchAll(/(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/g)].filter(
+      (m) => code[m.index] && unescapeQuotes(m[2]) === titles[titles.length - 1],
+    ).length;
+  };
+  const now = file.now ?? "";
+  return declared(now) < declared(file.before) && spelled(now) < spelled(file.before);
 }
 
 /** xUnit (`InlineData`, `[Bit]AutoData(...)` with values), NUnit and MSTest attributes that each add a data row. */
@@ -208,7 +219,7 @@ function dataRows(text: string, own: string, junit: boolean): number {
 // --- declarations ----------------------------------------------------------------
 
 const JS_TEST =
-  /(?<![\w$.])(describe|fdescribe|xdescribe|context|suite|it|fit|xit|test)(?:\.(?:only|skip|todo))?(?:\.each\s*(?:\([\s\S]*?\)|`[\s\S]*?`))?\s*\(\s*(['"`])((?:\\.|(?!\2)[^\\])*)\2/g;
+  /(?<![\w$.])(describe|fdescribe|xdescribe|context|suite|it|fit|xit|test)(?:\s*\.\s*(?:concurrent|sequential|shuffle|fails|failing|only|skip|todo|(?:each|for)\s*(?:\([\s\S]*?\)|`[\s\S]*?`)|(?:skipIf|runIf)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)))*\s*\(\s*(['"`])((?:\\.|(?!\2)[^\\])*)\2/g;
 
 /** `it`/`test` titles prefixed with the titles of the `describe` blocks around them (by brace depth over code). */
 function jsTests(text: string): string[] {

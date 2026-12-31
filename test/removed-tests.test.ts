@@ -747,4 +747,33 @@ describe("tests matched by their declaration", () => {
       go(test(rows).replace(/\n/g, "\r\n"));
     });
   });
+
+  describe("JavaScript declarations", () => {
+    const file = "src/cart.test.ts";
+    const spec = (call: string) => `describe("Cart", () => {\n  ${call}("stays", () => {});\n});\n`;
+    const lost = ["src/cart.test.ts › Cart > stays"];
+
+    it("doesn't explain a lost test that only got a modifier or another keyword", () => {
+      for (const call of [
+        "it.concurrent",
+        "it.sequential",
+        "it.fails",
+        "it.failing",
+        "test",
+        "it.skip.concurrent",
+        "it.concurrent.only",
+        "it.skipIf(process.env.CI === String(1))",
+        "test.runIf(ready()).concurrent",
+        "it\n    .concurrent",
+        "check",
+      ]) {
+        stays(file, spec("it"), spec(call), lost);
+      }
+    });
+
+    it("doesn't explain a lost test whose title only changed its quotes", () => {
+      const test = (title: string) => `describe("Cart", () => {\n  it(${title}, () => {});\n});\n`;
+      stays(file, test('"it\'s on"'), test("'it\\'s on'"), ["src/cart.test.ts › Cart > it's on"]);
+    });
+  });
 });
