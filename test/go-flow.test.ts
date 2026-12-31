@@ -101,6 +101,16 @@ describe("Go value flow", () => {
     expect(inFunc(`cfg := Config{Retries: 3, enabled: ${EVAL}}`)).toEqual(["field enabled"]);
   });
 
+  it.each([
+    ["on the line before the return", `{\n\t// why\n\treturn ${EVAL}\n}`],
+    ["after the brace", `{ // why\n\treturn ${EVAL}\n}`],
+    ["of a block before the return", `{\n\t/* why { */\n\treturn ${EVAL}\n}`],
+    ["after the value", `{\n\treturn ${EVAL} // why\n}`],
+    ["on the line after the return", `{\n\treturn ${EVAL}\n\t// why\n}`],
+  ])("records a wrapper with a comment %s", (_name, body) => {
+    expect(names(`func NewFlow() bool ${body}`)).toEqual(["method NewFlow"]);
+  });
+
   it("follows a wrapper once more", () => {
     const body = `func (s *Service) NewFlow() bool { return ${EVAL} }\n\nfunc f(s *Service) {\n\tfast := s.NewFlow()\n}`;
     expect(names(body)).toEqual(["method NewFlow", "local fast"]);

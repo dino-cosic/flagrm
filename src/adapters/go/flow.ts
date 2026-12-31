@@ -143,17 +143,17 @@ const functions = memo((file: FlowFile) => {
   });
 });
 
-const CLOSES = /[\s;]*\}/y;
-
 function wrapper(file: FlowFile, start: number, end: number): { name: string; line: number } | undefined {
-  CLOSES.lastIndex = end;
-  if (!CLOSES.test(file.text)) return undefined;
-  // Only `{ return` before the evaluation: the braces hold nothing else.
+  // Only `{ return` before the evaluation and `}` after it: comments aside, the braces hold nothing else.
+  const blank = (at: number) => file.mask[at] === LEX_COMMENT || /\s/.test(file.text[at]);
+  let after = end;
+  while (after < file.text.length && (blank(after) || file.text[after] === ";")) after++;
+  if (file.text[after] !== "}") return undefined;
   let i = start;
-  while (i > 0 && /\s/.test(file.text[i - 1])) i--;
+  while (i > 0 && blank(i - 1)) i--;
   if (i === start || !file.text.startsWith("return", i - 6)) return undefined;
   i -= 6;
-  while (i > 0 && /\s/.test(file.text[i - 1])) i--;
+  while (i > 0 && blank(i - 1)) i--;
   const all = functions(file);
   let low = 0;
   for (let high = all.length; low < high; ) {
