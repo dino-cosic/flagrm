@@ -149,42 +149,51 @@ function goModule(dir: string): { root: string; name: string } | undefined {
   }
 }
 
-/** The directories of a module's own packages that have tests, or had them before the diff deleted some. */
+/**
+ * The directories of packages that have tests, or had them before the diff
+ * deleted some: those below the config root, whichever module they are in, and
+ * those of a module that starts above it.
+ */
 function goTestDirs(module: string, { root, changed }: TestLocation): string[] {
-  const find = (pattern: string) =>
-    globSync(pattern, {
-      cwd: module,
+  const outside = path.relative(root, module).startsWith("..");
+  const now = (outside ? [root, module] : [root]).flatMap((cwd) =>
+    globSync("**/*_test.go", {
+      cwd,
       expandDirectories: false,
       ignore: ["**/vendor/**", "**/testdata/**", "**/node_modules/**"],
-    }).map((file) => path.dirname(path.join(module, file)));
-  const nested = find("*/**/go.mod");
-  const now = find("**/*_test.go").filter((dir) => !nested.some((n) => dir === n || dir.startsWith(`${n}${path.sep}`)));
+    }).map((file) => path.dirname(path.join(cwd, file))),
+  );
   const deleted = changed
     .filter((f) => f.now === undefined && f.rel.endsWith("_test.go") && !/(?:^|\/)(?:vendor|testdata)\//.test(f.rel))
-    .map((f) => path.dirname(path.join(root, f.rel)))
-    .filter((dir) => goModule(dir)?.root === module);
+    .map((f) => path.dirname(path.join(root, f.rel)));
   return [...now, ...deleted];
+}
+
+/** Whether `owner`, less than a full import path, can stand for the package in `dir`. */
+function shortNameOf(owner: string, dir: string, root: string): boolean {
+  const module = goModule(dir);
+  if (owner === ".") return dir === module?.root;
+  // A module deleted with its tests has no path left to read but the directory's.
+  const below = path.relative(module?.root ?? root, dir).split(path.sep);
+  const pkg = [module?.name ?? "", ...below].filter(Boolean).join("/");
+  return pkg === owner || pkg.endsWith(`/${owner}`);
 }
 
 /**
  * Whether a result's classname names the package in `dir`. Some reporters
  * write less than the import path: the last element (`cart`) or the path below
  * the module (`internal/cart`, `.` for its root). Such a name only counts when
- * no other package with tests ends with it too.
+ * no other package with tests, in this module or another, answers to it.
  */
 function namesGoPackage(owner: string, dir: string, location: TestLocation): boolean {
   const module = goModule(dir);
   if (!module) return false;
-  const importPath = (of: string) => [module.name, ...path.relative(module.root, of).split(path.sep)].join("/");
-  const pkg = dir === module.root ? module.name : importPath(dir);
-  if (owner === module.name || owner.startsWith(`${module.name}/`)) return owner === pkg;
-  if (owner === ".") return dir === module.root;
-  const ends = (p: string) => p === owner || p.endsWith(`/${owner}`);
+  if (owner === module.name || owner.startsWith(`${module.name}/`)) {
+    return owner === [module.name, ...path.relative(module.root, dir).split(path.sep)].filter(Boolean).join("/");
+  }
   return (
-    ends(pkg) &&
-    goTestDirs(module.root, location).every(
-      (other) => other === dir || !ends(other === module.root ? module.name : importPath(other)),
-    )
+    shortNameOf(owner, dir, location.root) &&
+    goTestDirs(module.root, location).every((other) => other === dir || !shortNameOf(owner, other, location.root))
   );
 }
 

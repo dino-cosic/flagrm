@@ -347,15 +347,13 @@ describe("tests matched by their declaration", () => {
         expect(result).toMatchObject({ deleted: [price("internal/cart")], unexplained: [price("cart")] });
       });
 
-      it("doesn't count packages without tests, vendored ones, test data or another module", () => {
+      it("doesn't count packages without tests, vendored ones or test data", () => {
         const files = {
           ...MOD,
           "internal/cart/price_test.go": test,
           "a/cart/cart.go": "package p\n",
           "vendor/x/cart/x_test.go": test,
           "testdata/cart/x_test.go": test,
-          "tools/go.mod": "module example.com/tools\n",
-          "tools/cart/x_test.go": test,
         };
         expect(classify(files, gone, [price("cart")])).toMatchObject(deleted([price("cart")]));
       });
@@ -364,6 +362,52 @@ describe("tests matched by their declaration", () => {
         const files = { ...MOD, "internal/cart/price_test.go": test, "api/cart/api_test.go": test };
         const result = classify(files, { ...gone, "api/cart/api_test.go": null }, [price("cart")]);
         expect(result).toMatchObject(unexplained([price("cart")]));
+      });
+
+      // `go test ./a/... ./b/...` in a go.work repository.
+      const modules = { "a/go.mod": "module example.com/a\n", "b/go.mod": "module example.com/b\n" };
+      const edit = { "a/cart/price_test.go": "package p\n" };
+
+      it("doesn't let a short name stand for packages of two modules", () => {
+        const removed = [price("cart"), price("cart")];
+        const result = classify(
+          { ...modules, "a/cart/price_test.go": test, "b/cart/price_test.go": test },
+          edit,
+          removed,
+        );
+        expect(result).toMatchObject(unexplained(removed));
+      });
+
+      it("counts another module's package that the diff deletes, but not for a full import path", () => {
+        const files = { ...modules, "a/cart/price_test.go": test, "b/cart/price_test.go": test };
+        const removed = [price("cart"), price("example.com/a/cart")];
+        const result = classify(files, { ...edit, "b/cart/price_test.go": null }, removed);
+        expect(result).toMatchObject({ deleted: [removed[1]], unexplained: [removed[0]] });
+      });
+
+      it("leaves `.` unexplained when two modules have tests at their root", () => {
+        const files = { ...modules, "a/price_test.go": test, "b/price_test.go": test };
+        const result = classify(files, { "a/price_test.go": "package p\n" }, [price(".")]);
+        expect(result).toMatchObject(unexplained([price(".")]));
+      });
+
+      it("looks beyond the project directory, up to a go.mod above it", () => {
+        const files = { ...MOD, "svc/cart/price_test.go": test, "other/cart/price_test.go": test };
+        const edits = { "svc/cart/price_test.go": "package p\n" };
+        const result = classify(files, edits, [price("cart")], { projectRoot: path.join(tmp, "svc") });
+        expect(result).toMatchObject(unexplained([price("cart")]));
+      });
+
+      it("looks through a module that starts above the config root", () => {
+        const files = { ...MOD, "svc/cart/price_test.go": test, "other/cart/price_test.go": test };
+        git("init", "-q");
+        for (const [rel, text] of Object.entries(files)) write(rel, text);
+        git("add", "-A");
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "before");
+        const sha = git("rev-parse", "HEAD");
+        write("svc/cart/price_test.go", "package p\n");
+        const context = ctx({ root: path.join(tmp, "svc"), sha, changedFiles: ["cart/price_test.go"] });
+        expect(classifyRemovedTests([price("cart")], [], [], context)).toMatchObject(unexplained([price("cart")]));
       });
 
       it("keeps a full import path exact", () => {
