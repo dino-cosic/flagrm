@@ -20,7 +20,7 @@ import type { CheckFinding } from "../types.js";
 import type { VerifyContext } from "./context.js";
 
 /** Files whose identifiers can be declarations the removal orphaned. */
-const CODE_FILE = /\.(cs|ts|tsx|js|jsx|mjs|cjs|go|java|kt)$/;
+const CODE_FILE = /\.(cs|ts|tsx|mts|cts|js|jsx|mjs|cjs|go|java|kt)$/;
 
 /** Identifiers of 4+ characters: shorter ones (`id`, `Run`) are too common to mean anything here. */
 const IDENT = /[A-Za-z_]\w{3,}/g;
@@ -76,7 +76,7 @@ export function declares(file: string, line: string, name: string): boolean {
     ).exec(line);
     return Boolean(member && !STATEMENT.has(member[1]));
   }
-  if (/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(file)) {
+  if (/\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(file)) {
     const mods = `(?:(?:${MODIFIERS})\\s+)`;
     return [
       new RegExp(`\\b(?:function\\*?|class|interface|enum|type|const|let|var|namespace)\\s+${n}\\b`),

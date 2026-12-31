@@ -471,10 +471,15 @@ function declaresTestClass(text: string): boolean {
   return false;
 }
 
+/** A call that declares a test or a suite: a JavaScript file under `__tests__/` without one only helps others. */
+const declaresJsTest = (text: string) =>
+  /^[^\S\n]*(?:it|test|describe|suite|fit|xit|fdescribe|xdescribe)(?:\.\w+)*\s*[(`]/m.test(text);
+
 /** Whether "none of its tests ran" can be said about a changed file in a test folder. */
 function declaresTests(file: string): boolean {
   if (!SPEC_FILE.test(file) && NOT_CODE.test(file)) return false;
-  const declaration = TEST_DECLARATION[path.extname(file)];
+  const helper = !SPEC_FILE.test(file) && /[\\/]__tests__[\\/].*\.[cm]?[jt]sx?$/.test(file);
+  const declaration = helper ? declaresJsTest : TEST_DECLARATION[path.extname(file)];
   return !declaration || declaration(fs.readFileSync(file, "utf8"));
 }
 

@@ -105,7 +105,7 @@ export function methodNamePattern(entry: string): string {
 /**
  * Whether a file (relative to its project root) is test code: `*.spec.ts`/
  * `*.test.ts`, `*Tests.cs`, `*_test.go`, `test_*.py`/`*_test.py`,
- * `*Test.java`/`*Tests.kt`, `*_spec.rb`, or anything under a `test`/`tests`
+ * `*Test.java`/`*Tests.kt`, `*_spec.rb`, or anything under a `__tests__`, `test`/`tests`
  * directory or a `*.Tests`/`*-tests` project directory.
  */
 export function isTestPath(relativePath: string): boolean {
@@ -115,6 +115,7 @@ export function isTestPath(relativePath: string): boolean {
     /_test\.(?:go|py)$/.test(relativePath) ||
     /(?:^|[\\/])test_[^\\/]*\.py$/.test(relativePath) ||
     /_spec\.rb$/.test(relativePath) ||
+    /(?:^|[\\/])__tests__[\\/]/.test(relativePath) ||
     /(?:^|[\\/])(?:[^\\/]*[.\-_])?tests?[\\/]/i.test(relativePath)
   );
 }
@@ -130,6 +131,8 @@ const SLASH_COMMENT_EXTENSIONS = new Set([
   ".jsx",
   ".mjs",
   ".cjs",
+  ".mts",
+  ".cts",
   ".go",
   ".java",
   ".kt",

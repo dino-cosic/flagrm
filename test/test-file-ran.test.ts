@@ -139,3 +139,29 @@ describe("the warning that none of a file's tests ran", () => {
     expect(warned("test/helpers.ts", "export const cart = 1;\n")).toBe(true);
   });
 });
+
+describe("the warning that none of a __tests__ file's tests ran", () => {
+  const warned = (rel: string, text: string) => {
+    file(rel, text);
+    return notRun(rel).length > 0;
+  };
+
+  it("isn't given for a helper without tests", () => {
+    expect(warned("src/__tests__/helpers.js", "export const cart = () => [];\n")).toBe(false);
+    expect(warned("src/__tests__/render.tsx", 'export const render = () => wrap("test");\n')).toBe(false);
+  });
+
+  it.each(["suite", "fit", "xit", "fdescribe", "xdescribe"])(
+    "is given for a file that declares tests with %s",
+    (call) => {
+      expect(warned("src/__tests__/Cart.js", `${call}("prices", () => {});\n`)).toBe(true);
+    },
+  );
+
+  it("is given for a file that declares tests, and for a spec file without any", () => {
+    expect(warned("src/__tests__/Cart.js", 'test("prices", () => {});\n')).toBe(true);
+    expect(warned("src/__tests__/Total.js", 'describe.skip("total", () => {});\n')).toBe(true);
+    expect(warned("src/__tests__/Rows.js", 'it.each`\n  a\n  one\n`("adds $a", () => {});\n')).toBe(true);
+    expect(warned("src/__tests__/cart.test.js", "export const cart = 1;\n")).toBe(true);
+  });
+});
