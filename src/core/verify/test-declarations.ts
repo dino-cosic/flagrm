@@ -9,7 +9,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { globSync } from "tinyglobby";
-import { commentSyntax, computeLexicalMask, escapeRegExp, LEX_CODE, LEX_COMMENT, LEX_STRING } from "../scan.js";
+import {
+  commentSyntax,
+  computeLexicalMask,
+  escapeRegExp,
+  isTestPath,
+  LEX_CODE,
+  LEX_COMMENT,
+  LEX_STRING,
+} from "../scan.js";
 import { matchBracket } from "../text-utils.js";
 import type { ChangedTestFile } from "./removed-tests.js";
 
@@ -18,6 +26,8 @@ export interface TestLocation {
   root: string;
   /** The test command's directory. */
   projectRoot: string;
+  /** The changed test files: with the ones the diff deleted, they tell what there was at the baseline. */
+  changed: ChangedTestFile[];
 }
 
 /** A test as one declaration holds it: whether it is there, and how many rows of it the declaration lists. */
@@ -115,16 +125,21 @@ function goModule(dir: string): { root: string; name: string } | undefined {
   }
 }
 
-/** The directories of a module's own packages that have tests. */
-function goTestDirs(root: string): string[] {
+/** The directories of a module's own packages that have tests, or had them before the diff deleted some. */
+function goTestDirs(module: string, { root, changed }: TestLocation): string[] {
   const find = (pattern: string) =>
     globSync(pattern, {
-      cwd: root,
+      cwd: module,
       expandDirectories: false,
       ignore: ["**/vendor/**", "**/testdata/**", "**/node_modules/**"],
-    }).map((file) => path.dirname(path.join(root, file)));
+    }).map((file) => path.dirname(path.join(module, file)));
   const nested = find("*/**/go.mod");
-  return find("**/*_test.go").filter((dir) => !nested.some((n) => dir === n || dir.startsWith(`${n}${path.sep}`)));
+  const now = find("**/*_test.go").filter((dir) => !nested.some((n) => dir === n || dir.startsWith(`${n}${path.sep}`)));
+  const deleted = changed
+    .filter((f) => f.now === undefined && f.rel.endsWith("_test.go") && !/(?:^|\/)(?:vendor|testdata)\//.test(f.rel))
+    .map((f) => path.dirname(path.join(root, f.rel)))
+    .filter((dir) => goModule(dir)?.root === module);
+  return [...now, ...deleted];
 }
 
 /**
@@ -133,7 +148,7 @@ function goTestDirs(root: string): string[] {
  * the module (`internal/cart`, `.` for its root). Such a name only counts when
  * no other package with tests ends with it too.
  */
-function namesGoPackage(owner: string, dir: string): boolean {
+function namesGoPackage(owner: string, dir: string, location: TestLocation): boolean {
   const module = goModule(dir);
   if (!module) return false;
   const importPath = (of: string) => [module.name, ...path.relative(module.root, of).split(path.sep)].join("/");
@@ -143,15 +158,15 @@ function namesGoPackage(owner: string, dir: string): boolean {
   const ends = (p: string) => p === owner || p.endsWith(`/${owner}`);
   return (
     ends(pkg) &&
-    goTestDirs(module.root).every(
+    goTestDirs(module.root, location).every(
       (other) => other === dir || !ends(other === module.root ? module.name : importPath(other)),
     )
   );
 }
 
 /** `TestPrice` or `TestPrice/off`: the function, and the string literals in it that spell the subtest. */
-function goQuery(owner: string, own: string, rel: string, { root }: TestLocation): Query | undefined {
-  if (!namesGoPackage(owner, path.dirname(path.join(root, rel)))) return undefined;
+function goQuery(owner: string, own: string, rel: string, location: TestLocation): Query | undefined {
+  if (!namesGoPackage(owner, path.dirname(path.join(location.root, rel)), location)) return undefined;
   const segments = own.split("/");
   // Go numbers a repeated subtest name (`off#01`).
   const row = segments.length > 1 ? segments[segments.length - 1].replace(/#\d+$/, "") : undefined;
@@ -230,33 +245,56 @@ function parametrizeRows(file: Code, decorators: Line[]): number | undefined {
   return rows;
 }
 
+/** A Python file's path below the project as the segments of its module. */
+function moduleOf(file: string, { projectRoot }: TestLocation): string[] {
+  return path.relative(projectRoot, file).replace(/\.py$/, "").split(path.sep);
+}
+
+/** The modules of the project's Python test files, those the diff deleted included. */
+function pythonTestModules(location: TestLocation): string[][] {
+  const { root, projectRoot, changed } = location;
+  const now = globSync("**/*.py", {
+    cwd: projectRoot,
+    expandDirectories: false,
+    ignore: ["**/venv/**", "**/site-packages/**", "**/node_modules/**", "**/build/lib/**"],
+  }).map((file) => path.join(projectRoot, file));
+  const deleted = changed
+    .filter((f) => f.now === undefined && f.rel.endsWith(".py"))
+    .map((f) => path.join(root, f.rel));
+  return [...now, ...deleted]
+    .filter((file) => isTestPath(path.relative(projectRoot, file)))
+    .map((file) => moduleOf(file, location));
+}
+
+const endsWith = (segments: string[], end: string[]) =>
+  end.length <= segments.length && end.every((s, i) => s === segments[segments.length - end.length + i]);
+
 /**
- * `tests.test_cart.TestPrice` + `test_price[False]`. The classname is the
- * module's dotted path from pytest's root directory, which is the project or
- * above it, then the test's classes.
+ * Whether a result's module path names `file`. pytest writes it from its root
+ * directory: above the project it has more segments than the file's path below
+ * the project, below the project or in the test folder fewer. A shorter one
+ * only counts when no other test file ends with it.
  */
-function pythonQuery(
-  owner: string,
-  own: string,
-  rel: string,
-  before: Code,
-  { root, projectRoot }: TestLocation,
-): Query | undefined {
+function namesPythonModule(segments: string[], file: string, location: TestLocation): boolean {
+  if (segments.length === 0) return false;
+  const module = moduleOf(file, location);
+  const others = () => pythonTestModules(location).filter((m) => m.join(".") !== module.join("."));
+  if (segments.length < module.length)
+    return endsWith(module, segments) && !others().some((m) => endsWith(m, segments));
+  // `api.tests.test_cart` also ends with `test_cart`: not this file when a longer path is another one.
+  return endsWith(segments, module) && !others().some((m) => m.length > module.length && endsWith(segments, m));
+}
+
+/**
+ * `tests.test_cart.TestPrice` + `test_price[False]`: the module's dotted path,
+ * then the test's classes.
+ */
+function pythonQuery(owner: string, own: string, rel: string, before: Code, location: TestLocation): Query | undefined {
   const segments = owner.split(".");
   const classes: string[] = [];
-  while (
-    segments.length &&
-    new RegExp(`^\\s*class\\s+${escapeRegExp(segments[segments.length - 1])}\\b`, "m").test(before.text)
-  ) {
-    classes.unshift(segments.pop() as string);
-  }
-  const module = path.relative(projectRoot, path.join(root, rel)).replace(/\.py$/, "").split(path.sep);
-  const extra = segments.length - module.length;
-  if (extra < 0 || segments.slice(extra).join(".") !== module.join(".")) return undefined;
-  // `api.tests.test_cart` also ends with `test_cart`: not this file when the longer path is another one.
-  for (let i = 0; i < extra; i++) {
-    if (fs.existsSync(`${path.join(projectRoot, ...segments.slice(i))}.py`)) return undefined;
-  }
+  const declaresClass = (cls: string) => new RegExp(`^\\s*class\\s+${escapeRegExp(cls)}\\b`, "m").test(before.text);
+  while (segments.length && declaresClass(segments[segments.length - 1])) classes.unshift(segments.pop() as string);
+  if (!namesPythonModule(segments, path.join(location.root, rel), location)) return undefined;
   const name = own.replace(/\[.*\]$/s, "");
   return {
     row: name !== own,

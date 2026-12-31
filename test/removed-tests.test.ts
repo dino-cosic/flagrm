@@ -360,6 +360,12 @@ describe("tests matched by their declaration", () => {
         expect(classify(files, gone, [price("cart")])).toMatchObject(deleted([price("cart")]));
       });
 
+      it("counts the packages the diff deletes, so their shared name stays unexplained", () => {
+        const files = { ...MOD, "internal/cart/price_test.go": test, "api/cart/api_test.go": test };
+        const result = classify(files, { ...gone, "api/cart/api_test.go": null }, [price("cart")]);
+        expect(result).toMatchObject(unexplained([price("cart")]));
+      });
+
       it("keeps a full import path exact", () => {
         const removed = [price("example.com/shop/cart"), price("example.com/shop")];
         const result = classify({ ...MOD, "internal/cart/price_test.go": test }, gone, removed);
@@ -421,6 +427,55 @@ describe("tests matched by their declaration", () => {
       ];
       const result = run("class TestOn:\n    def test_price(self):\n        pass\n", removed, before);
       expect(result).toMatchObject({ deleted: [removed[0]], unexplained: [removed[1], removed[2]] });
+    });
+
+    // pytest's rootdir can be below the project or the test folder itself, so results name less of the path.
+    describe("with a module path shorter than the file's", () => {
+      const source = "def test_price():\n    pass\n";
+      const gone = (rel: string) => ({ [rel]: "def test_other():\n    pass\n" });
+
+      it("finds the file when pytest's rootdir is below the project", () => {
+        const removed = [name("test_price", "tests.test_cart")];
+        const result = classify({ "backend/tests/test_cart.py": source }, gone("backend/tests/test_cart.py"), removed);
+        expect(result).toMatchObject(deleted(removed));
+      });
+
+      it("finds the file and its class when the rootdir is the test folder", () => {
+        const removed = [name("test_price", "test_cart"), name("test_quote", "test_cart.TestCart")];
+        const before = `${source}\n\nclass TestCart:\n    def test_quote(self):\n        pass\n`;
+        const result = classify({ "tests/test_cart.py": before }, gone("tests/test_cart.py"), removed);
+        expect(result).toMatchObject(deleted(removed));
+      });
+
+      it("matches whole segments only", () => {
+        const removed = [name("test_price", "test_cart")];
+        const result = classify({ "tests/my_test_cart.py": source }, gone("tests/my_test_cart.py"), removed);
+        expect(result).toMatchObject(unexplained(removed));
+      });
+
+      it("leaves a path that two test files end with unexplained", () => {
+        const removed = [name("test_price", "tests.test_cart")];
+        const files = { "a/tests/test_cart.py": source, "b/tests/test_cart.py": source };
+        expect(classify(files, gone("a/tests/test_cart.py"), removed)).toMatchObject(unexplained(removed));
+      });
+
+      it("counts a file the diff deletes among the two", () => {
+        const removed = [name("test_price", "tests.test_cart")];
+        const files = { "a/tests/test_cart.py": source, "b/tests/test_cart.py": source };
+        const edits = { ...gone("a/tests/test_cart.py"), "b/tests/test_cart.py": null };
+        expect(classify(files, edits, removed)).toMatchObject(unexplained(removed));
+      });
+
+      it("doesn't count virtual environments or files that aren't tests", () => {
+        const removed = [name("test_price", "test_cart")];
+        const files = {
+          "tests/test_cart.py": source,
+          "venv/lib/site-packages/pkg/tests/test_cart.py": source,
+          "scripts/test_cart.txt": "",
+          "src/cart.py": "",
+        };
+        expect(classify(files, gone("tests/test_cart.py"), removed)).toMatchObject(deleted(removed));
+      });
     });
 
     it("matches the module of the results below the project root only", () => {

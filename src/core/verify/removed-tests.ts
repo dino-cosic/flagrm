@@ -52,7 +52,7 @@ export function classifyRemovedTests(
   const out: RemovedTests = { deleted: [], renamed: [], excludedByConfig: [], unexplained: [] };
   const renamedTo = matchRenames(removed, added, flagWords(ctx.names));
   const stillRuns = new Set(afterNames.map(testKey));
-  const location = { root: ctx.root, projectRoot: ctx.projectRoot ?? ctx.root };
+  const location = { root: ctx.root, projectRoot: ctx.projectRoot ?? ctx.root, changed: files };
   for (const name of removed) {
     const to = renamedTo.get(testKey(name));
     if (to) out.renamed.push({ from: name, to });
