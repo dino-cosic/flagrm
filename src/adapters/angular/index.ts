@@ -4,10 +4,10 @@ import { discoverInText } from "../../core/discover.js";
 import { FRONTEND_GLOBS } from "../../core/scan.js";
 import { detectTestRunner, runnerTestCommands, type TestRunner } from "../../core/test-runner.js";
 import type { FlagCandidate } from "../../core/types.js";
+import { typescriptUnusedDiagnostics } from "../typescript/unused.js";
 import { componentScopeFiles } from "./component-files.js";
 import { discoverTypeScript } from "./discover.js";
 import { angularFlow } from "./flow.js";
-import { angularUnusedDiagnostics } from "./unused.js";
 
 /**
  * Discover candidate flag names: string literals passed to configured eval
@@ -47,5 +47,5 @@ export const angularAdapter: Adapter = {
     const tests = runnerTestCommands(testRunner(ctx.root), ctx.root, dir);
     return { build: "npx ng build", ...(tests ?? { test: "npx ng test --watch=false" }) };
   },
-  unusedDiagnostics: (_ctx, input) => angularUnusedDiagnostics(input),
+  unusedDiagnostics: (_ctx, input) => typescriptUnusedDiagnostics(input),
 };

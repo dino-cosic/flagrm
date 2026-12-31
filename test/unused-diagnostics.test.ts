@@ -1,7 +1,7 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { diagnoseUnusedTs } from "../src/adapters/angular/unused.js";
 import { dotnetUnusedDiagnostics, parseDotnetUnused } from "../src/adapters/dotnet/unused.js";
+import { diagnoseUnusedTs } from "../src/adapters/typescript/unused.js";
 
 describe("diagnoseUnusedTs", () => {
   it("reports unused imports and private members that the baseline version did not have", () => {
