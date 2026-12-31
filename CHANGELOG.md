@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 says what a minor release won't break. Before 1.0, a minor version could
 contain breaking changes.
 
+## Unreleased
+
+### Fixed
+
+- `verify` lists a deleted test under `deleted` also when its name in the
+  results joins several titles (Vitest's `Cart > old flow`, a Jest test in
+  nested `describe` blocks) or another test's name starts with it, in
+  `angular` and `generic` projects too.
+- Go, Java and Python tests are matched by their declaration, in their own
+  file: a removed subtest or parameterized row counts as deleted, and a
+  deletion elsewhere no longer explains a test that stopped running. A Go
+  test is found through the module path in `go.mod`.
+- The warning that none of a changed file's tests ran is no longer given for
+  files that aren't code, or for Go and Python files that declare no test
+  (`conftest.py`).
+
 ## [1.1.1] - 2026-11-22
 
 ### Fixed
