@@ -214,8 +214,9 @@ async function configChecks(
         continue;
       }
       // A suite that is already red is no setup problem: the baseline records those tests as known failures.
-      if (run.exitCode !== 0 && run.results?.failed && run.results.failedNames.length >= run.results.failed) {
-        const failed = run.results.failed;
+      const redSuite = run.results?.failed && run.results.failedNames.length >= run.results.failed;
+      if (run.exitCode !== 0 && !run.interrupted && redSuite) {
+        const failed = run.results?.failed;
         add(
           "warn",
           `${ctx.name}: \`${command}\`: ${failed === 1 ? "1 test fails already — the baseline records it as a known failure" : `${failed} tests fail already — the baseline records them as known failures`}, which verify only warns about`,
@@ -237,7 +238,7 @@ async function configChecks(
       }
       add(
         "fail",
-        `${ctx.name}: \`${command}\` failed (exit ${run.exitCode}, log ${relativePath(cwd, run.log ?? "")})`,
+        `${ctx.name}: \`${command}\` ${run.interrupted ? "did not finish" : "failed"} (${run.interrupted ?? `exit ${run.exitCode}`}, log ${relativePath(cwd, run.log ?? "")})`,
         run.failure ? [`setup problem: ${run.failure.message}`] : errorExcerpt(run.log, 3),
       );
     }

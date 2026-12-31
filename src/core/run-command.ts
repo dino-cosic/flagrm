@@ -6,6 +6,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { ProjectContext, Workspace } from "./adapter.js";
 import { projectCommands } from "./config-snapshot.js";
@@ -48,7 +49,8 @@ export async function runCheck(
     project: ctx.name,
     check,
     command,
-    exitCode: exit.status ?? 1,
+    // A run cut short never counts as passed, whatever status it left.
+    exitCode: reason ? exit.status || 1 : (exit.status ?? 1),
     durationMs: Date.now() - started,
     log: logFile,
   };
@@ -151,8 +153,13 @@ function failureReason(exit: CommandExit, timeout: number | undefined): string |
   if (exit.timedOut) return `timed out after ${timeout}s (timeout in flagrm.config.yaml)`;
   if (exit.error) return `could not run the command: ${exit.error.message}`;
   if (exit.status === null) return `killed by ${exit.signal ?? "a signal"}`;
+  const signal = isWindows ? undefined : KILL_SIGNALS.find((name) => exit.status === 128 + os.constants.signals[name]);
+  if (signal) return `killed by ${signal} (exit ${exit.status})`;
   return undefined;
 }
+
+/** A shell whose command a signal killed exits with 128 plus its number instead of dying of it. */
+const KILL_SIGNALS = ["SIGINT", "SIGABRT", "SIGKILL", "SIGSEGV", "SIGTERM"] as const;
 /**
  * Build, test, then lint every project, each command resolved on its own
  * (see `projectCommands`): the configured one, none for `false`, else the

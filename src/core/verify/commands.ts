@@ -33,7 +33,7 @@ function failedRunFindings(run: CheckRun): CheckFinding[] {
   const findings: CheckFinding[] = [
     {
       severity: "fail",
-      message: `\`${run.command}\` exited with ${run.exitCode} (log: ${run.log})`,
+      message: `\`${run.command}\` ${run.interrupted ? `did not finish: ${run.interrupted}` : `exited with ${run.exitCode}`} (log: ${run.log})`,
       project: run.project,
       file: run.log,
     },
@@ -240,11 +240,15 @@ export function compareTests(v: VerifyContext): TestComparison[] {
 /**
  * For a test run that exited non-zero: its failed tests split into the ones
  * that already failed at the baseline and new ones. Undefined when that can't
- * be told (no results now or at the baseline, from different sources, or none of them failed, so
- * the command broke some other way).
+ * be told (the run was cut short or hit a setup problem the baseline didn't,
+ * no results now or at the baseline, from different sources, or none of them
+ * failed, so the command broke some other way): the run then fails.
  */
 function splitBaselineFailures(v: VerifyContext, run: CheckRun): { known: string[]; new: string[] } | undefined {
-  const before = v.baseline.checks?.find((c) => c.project === run.project && c.check === "test")?.results;
+  const baseline = v.baseline.checks?.find((c) => c.project === run.project && c.check === "test");
+  const before = baseline?.results;
+  // The tests such a run never reached would pass unseen.
+  if (run.interrupted || (run.failure && run.failure.message !== baseline?.failure?.message)) return undefined;
   if (!before || !run.results?.failed) return undefined;
   // Counts without all their names (a log may not name every failing test) can't be split.
   if (run.results.failedNames.length < run.results.failed || before.failedNames.length < before.failed)
