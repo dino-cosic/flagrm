@@ -9,6 +9,7 @@ import { runDoctor } from "../src/core/doctor.js";
 import { writeConfigTemplate } from "../src/core/install.js";
 import { buildInventory } from "../src/core/inventory.js";
 import { resolveProjects } from "../src/core/registry.js";
+import { removal } from "./support/removal.js";
 
 const FIXTURE = path.resolve(import.meta.dirname, "fixtures", "generic-go", "before");
 
@@ -140,5 +141,67 @@ describe("go adapter", () => {
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("adapter: generic", "adapter: go"));
     const report = await buildInventory(resolveProjects(loadConfig({}, dir)));
     expect(report.flags.map((f) => f.flag)).toEqual(["dark-mode", "new-checkout"]);
+  });
+});
+
+// A test command that prints a `go test -json` log written from Go's documentation; no Go runs here.
+describe("verify on `go test -json` output", () => {
+  const CART = "example.com/shop/cart";
+  const ORDER = "example.com/shop/order";
+  const event = (Action: string, fields: Record<string, unknown>) => JSON.stringify({ Action, ...fields });
+  const test = (Package: string, Test: string, outcome: string) => [
+    event("run", { Package, Test }),
+    event(outcome, { Package, Test }),
+  ];
+  const cart = [...test(CART, "TestKnown", "fail"), event("fail", { Package: CART })];
+  const order = [...test(ORDER, "TestOrder", "pass"), event("pass", { Package: ORDER })];
+  const failedPackage = (FailedBuild?: string) => [
+    event("start", { Package: ORDER }),
+    event("output", { Package: ORDER, Output: `FAIL\t${ORDER} [build failed]\n` }),
+    event("fail", { Package: ORDER, FailedBuild }),
+  ];
+  const broken = {
+    "since Go 1.24": [
+      JSON.stringify({ ImportPath: ORDER, Action: "build-output", Output: "order/order.go:3:2: undefined: X\n" }),
+      JSON.stringify({ ImportPath: ORDER, Action: "build-fail" }),
+      ...failedPackage(ORDER),
+    ],
+    "before Go 1.24": [`# ${ORDER}`, "order/order.go:3:2: undefined: X", ...failedPackage()],
+  };
+
+  async function verifyWith(now: string[], before = [...cart, ...order]) {
+    const run = removal("generic-go", "new-checkout", (config) => {
+      config.projects[0].adapter = "go";
+      config.projects[0].build = "node -v";
+      config.projects[0].test = `node -e "process.stdout.write(process.env.GO_LOG);process.exit(1)"`;
+    });
+    try {
+      process.env.GO_LOG = `${before.join("\n")}\n`;
+      await run.baseline();
+      run.applyAfter();
+      process.env.GO_LOG = `${now.join("\n")}\n`;
+      const report = await run.verify();
+      const tests = report.checks.find((c) => c.id === "tests");
+      return { status: tests?.status, messages: tests?.findings.map((f) => f.message).join("\n") ?? "" };
+    } finally {
+      delete process.env.GO_LOG;
+    }
+  }
+
+  it("only warns while nothing but the known failure fails", async () => {
+    expect((await verifyWith([...cart, ...order])).status).toBe("warn");
+  });
+
+  it.each(Object.entries(broken))("fails when another package stops compiling (%s)", async (_version, lines) => {
+    const { status, messages } = await verifyWith([...cart, ...lines]);
+    expect(status).toBe("fail");
+    expect(messages).toContain("new failure: example.com/shop/order");
+    expect(messages).toContain("no longer runs: example.com/shop/order › TestOrder");
+  });
+
+  it("warns about a test that vanished, by name", async () => {
+    const { status, messages } = await verifyWith([...cart, event("pass", { Package: ORDER })], [...cart, ...order]);
+    expect(status).toBe("warn");
+    expect(messages).toContain("no longer runs: example.com/shop/order › TestOrder");
   });
 });
