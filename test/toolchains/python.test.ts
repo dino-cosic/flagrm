@@ -26,7 +26,10 @@ withToolchain(["python3", "pytest", "mypy", "ruff"], "verify with mypy, pytest a
       "passes the golden removal, with the OFF test and row listed as deleted",
       async () => {
         const report = await (await golden()).verify();
-        expect(report.checks.filter((c) => c.status !== "pass")).toEqual([]);
+        // The fixture has no `lint` command.
+        expect(report.checks.filter((c) => c.status !== "pass").map((c) => `${c.id} ${c.status}`)).toEqual([
+          "lint skipped",
+        ]);
         expect(report.status).toBe("pass");
         const deleted = report.tests[0].deleted.join("\n");
         expect(deleted).toContain("test_total_with_old_checkout");
