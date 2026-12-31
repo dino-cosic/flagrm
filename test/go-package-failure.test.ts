@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { genericAdapter } from "../src/adapters/generic/index.js";
 import { goAdapter } from "../src/adapters/go/index.js";
-import { compareTests } from "../src/core/verify/commands.js";
+import { compareTests, testsCheck } from "../src/core/verify/commands.js";
 import { parseTestLog } from "../src/core/verify/log-results.js";
 
 // A package that fails as a whole is recorded as a failed test named after it (`go doc test2json`).
@@ -16,12 +16,14 @@ function compare(now: ReturnType<typeof results>, adapter = goAdapter, before = 
   const run = { project: "shop", check: "test", command: "go test -json ./...", durationMs: 0 };
   const v = {
     root: "/nowhere",
-    projects: [{ adapter, ctx: { name: "shop", root: "/nowhere" } }],
+    projects: [{ adapter, ctx: { name: "shop", root: "/nowhere", project: {} } }],
     runs: [{ ...run, exitCode: now?.failed ? 1 : 0, results: now }],
     baseline: { git: { sha: null }, names: [], checks: [{ ...run, exitCode: 1, results: before }] },
     originalConfigChanges: [],
+    configChanges: [],
   } as unknown as Parameters<typeof compareTests>[0];
-  return compareTests(v)[0];
+  const comparisons = compareTests(v);
+  return { ...comparisons[0], check: () => testsCheck(v, comparisons) };
 }
 
 describe("a package that failed as a whole at the baseline", () => {
@@ -58,6 +60,11 @@ describe("a package that failed as a whole at the baseline", () => {
     const c = compare(results(event("start"), ...test("TestA", "fail"), event("fail")));
     expect(c.unexplained).toEqual([]);
     expect(c.newFailures).toEqual([`${PKG} › TestA`]);
+    const check = c.check();
+    expect(check.status).toBe("fail");
+    const messages = check.findings.map((f) => f.message);
+    expect(messages).toContain(`new failure: ${PKG} › TestA`);
+    expect(messages.join()).not.toContain("no longer runs");
   });
 
   it("still fails when it fails as a whole again, after its tests", () => {
