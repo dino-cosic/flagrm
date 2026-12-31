@@ -126,6 +126,13 @@ describe("the warning that none of a file's tests ran", () => {
     }
   });
 
+  it("is given for a Python class that only inherits its tests, and for feature files", () => {
+    expect(warned("tests/test_cart.py", "class TestCart(BaseCart):\n    pass\n")).toBe(true);
+    expect(warned("tests/test_orders.py", "class OrderChecks(unittest.TestCase, Orders):\n    pass\n")).toBe(true);
+    expect(warned("tests/features/cart.feature", "Feature: Cart\n  Scenario: price\n")).toBe(true);
+    expect(warned("tests/factories.py", "class CartFactory(Factory):\n    pass\n")).toBe(false);
+  });
+
   it("stays as it was for C# and spec files without tests", () => {
     expect(warned("test/Helpers.cs", "class Helpers {}\n")).toBe(true);
     expect(warned("src/cart.spec.ts", "export const cart = 1;\n")).toBe(true);

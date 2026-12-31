@@ -412,7 +412,8 @@ const NOT_CODE =
 /** Go and Python tests are recognizably declared; a file there without one (`conftest.py`) only helps others. */
 const TEST_DECLARATION: Record<string, RegExp> = {
   ".go": /^func\s+(?:\([^)]*\)\s*)?(?:Test|Fuzz|Example)\w*\s*\(/m,
-  ".py": /^\s*(?:async\s+)?def\s+test\w*\s*\(/m,
+  // A test class may only inherit its tests.
+  ".py": /^\s*(?:async\s+)?def\s+test\w*\s*\(|^class\s+(?:\w*Test\w*\s*\([^)]+\)|\w+\s*\([^)]*Test[^)]*\))\s*:/m,
 };
 
 /** Whether "none of its tests ran" can be said about a changed file in a test folder. */
