@@ -3,6 +3,7 @@ import { dotnetAdapter } from "../adapters/dotnet/index.js";
 import { genericAdapter } from "../adapters/generic/index.js";
 import { goAdapter } from "../adapters/go/index.js";
 import { javaAdapter } from "../adapters/java/index.js";
+import { pythonAdapter } from "../adapters/python/index.js";
 import { typescriptAdapter } from "../adapters/typescript/index.js";
 import type { Adapter, ProjectContext, Workspace } from "./adapter.js";
 import type { AdapterId, ProjectConfig, ToolConfig } from "./config.js";
@@ -15,6 +16,7 @@ const ADAPTERS: Record<AdapterId, Adapter> = {
   typescript: typescriptAdapter,
   go: goAdapter,
   java: javaAdapter,
+  python: pythonAdapter,
   generic: genericAdapter,
 };
 
