@@ -384,16 +384,21 @@ frameworks; a workspace is one project.
 A method called without arguments returns a flag object: in
 `const { newCheckout } = useFlags()` or `useFlags().newCheckout`, `newCheckout`
 is the flag of the config spelled that way (`new-checkout`, from any project).
-`verify` fails while such a read is left. flagrm also follows a flag into
+A function of your own that only returns the object
+(`const useAppFlags = () => useFlags()`) counts too. `verify` fails while such a read is left. flagrm also follows a flag into
 hooks and functions that only return it, module constants and one hop into a
 component's props.
 
 Known limits:
 
 - Flag mocks in test files (`{ newCheckout: true }`) aren't checked.
-- Flag objects are only read from a call of a configured method: add your own
-  `useShopFlags` to `methods`. A property spelled like two flags
-  (`new-checkout` and `new_checkout`) fails the removal of neither.
+- Flag objects are only read from a call of a configured method, or of a
+  function that does nothing but return such a call. Add any other
+  (a hook with more in it, a method of a service) to `methods`.
+- A flag object passed on isn't followed: not as a prop or an argument, and not
+  from `withLDConsumer()(({ flags }) => flags.newCheckout)`.
+- A property spelled like two flags (`new-checkout` and `new_checkout`) fails
+  the removal of neither.
 - `.vue`, `.svelte`, `.astro` and `.mdx` files are searched for leftovers, but
   flag objects aren't read in them.
 - Props are followed one hop, by component name, not into class components.

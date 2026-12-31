@@ -125,3 +125,49 @@ describe("a property no known flag is spelled like", () => {
     expect(result).toEqual({ status: "fail", found: ["fail web/Other.jsx"] });
   });
 });
+
+describe("a flag object that isn't read straight from the configured method", () => {
+  const GONE = { "api/checkout.ts": "export const checkout = () => 2;\n" };
+  const component = (...lines: string[]) => `export function A() {\n  ${lines.join("\n  ")}\n}\n`;
+
+  it.each([
+    [
+      "through a hook of the app's own",
+      "const useAppFlags = () => useFlags();\nexport const A = () => useAppFlags().newCheckout;\n",
+    ],
+    [
+      "through two hooks, destructured",
+      "function useAll() { return useFlags() as Flags; }\nconst useApp = () => useAll();\nexport const A = () => { const { newCheckout } = useApp(); return newCheckout; };\n",
+    ],
+    ["assigned later", component("let flags;", "flags = useFlags();", "return flags.newCheckout;")],
+    [
+      "assigned to a field",
+      "class A { load() { this.flags = useFlags(); } on() { return this.flags.newCheckout; } }\n",
+    ],
+    ["assigned to a parameter", "export function A(flags) { flags = useFlags(); return flags.newCheckout; }\n"],
+    ["a field's initial value", "class A { flags = useFlags(); on() { return this.flags.newCheckout; } }\n"],
+    [
+      "destructured by assignment",
+      component("let newCheckout;", "({ newCheckout } = useFlags());", "return newCheckout;"),
+    ],
+    ["a parameter's default", "export function A({ newCheckout } = useFlags()) { return newCheckout; }\n"],
+    ["a parameter holding it", "export function A(flags = useFlags()) { return flags.newCheckout; }\n"],
+    ["chosen by a condition", component("const flags = ready ? useFlags() : {};", "return flags.newCheckout;")],
+    ["spread into another object", component("const all = { ...useFlags(), extra: 1 };", "return all.newCheckout;")],
+  ])("still fails leftovers when it is %s", async (_name, code) => {
+    repository({ "api/checkout.ts": API, "web/A.jsx": code });
+    const result = await leftovers("new-checkout", GONE);
+    expect(result.status).toBe("fail");
+    expect(result.found).toContain("fail web/A.jsx");
+  });
+
+  it("follows the app's hook from another file", async () => {
+    repository({
+      "api/checkout.ts": API,
+      "web/flags.js": "export const useAppFlags = () => useFlags();\n",
+      "web/A.jsx": "export const A = () => useAppFlags().newCheckout;\n",
+    });
+    expect(await flags()).toEqual([["new-checkout", "api web"]]);
+    expect((await leftovers("new-checkout", GONE)).found).toEqual(["fail web/A.jsx"]);
+  });
+});

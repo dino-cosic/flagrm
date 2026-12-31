@@ -13,7 +13,7 @@ import { camelKey } from "../../core/flag-words.js";
 import { isTestPath } from "../../core/scan.js";
 import type { FlagFlowName } from "../../core/types.js";
 import { flagOfArgument, importAliases } from "./aliases.js";
-import { flagReadNodes } from "./flag-objects.js";
+import { flagReadNodes, objectWrappers } from "./flag-objects.js";
 import {
   collectSites,
   deriveHolders,
@@ -108,9 +108,14 @@ function flagObjects(
 ): { reads: Map<ts.Node, string>; seeds: Holder[] } {
   const reads = new Map<ts.Node, string>();
   const seeds: Holder[] = [];
+  const made = objectWrappers(
+    files.map((f) => f.sf),
+    methods,
+  );
+  const callers = [...methods, ...made];
   for (const { file, text, sf } of files) {
-    if (!methods.some((method) => text.includes(method))) continue;
-    for (const { read, node } of flagReadNodes(sf, methods)) {
+    if (!callers.some((name) => text.includes(name))) continue;
+    for (const { read, node } of flagReadNodes(sf, methods, made)) {
       const flag = flagOfProperty(flags, read.property);
       if (!flag) continue;
       if (!ts.isBindingElement(node)) reads.set(node, flag);

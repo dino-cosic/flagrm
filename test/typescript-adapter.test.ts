@@ -228,6 +228,7 @@ describe("default commands", () => {
     ["node --experimental-vm-modules node_modules/jest/bin/jest.js", `npm run test -- ${jest}`],
     ["jest --watch", `npm run test -- --watch=false --watchAll=false ${jest}`],
     ["jest --watchAll", `npm run test -- --watch=false --watchAll=false ${jest}`],
+    ["jest --watch-all", `npm run test -- --watch=false --watchAll=false ${jest}`],
     ["jest && echo done", `npx --no -- jest ${jest}`],
     ["tsc; jest", `npx --no -- jest ${jest}`],
     ["jest | tee out.log", `npx --no -- jest ${jest}`],

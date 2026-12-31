@@ -75,6 +75,11 @@ describe("typescript flow on large sources", { timeout: 120_000 }, () => {
     expect(flow({ "a.ts": code }).length).toBeGreaterThan(10_000);
   });
 
+  it("reads many flag objects assigned in one block", () => {
+    const code = `export function f() {\n${big((i) => `let f${i}; f${i} = useFlags(); f${i}.newCheckout;\n`)}}`;
+    expect(flow({ "a.ts": code }).length).toBeGreaterThan(5_000);
+  });
+
   it("reads a test file of imports that never close once", () => {
     expect(within(() => flow({ "a.test.ts": big(() => "import {\n") }))).toEqual([]);
   });
