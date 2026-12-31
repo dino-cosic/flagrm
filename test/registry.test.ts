@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProjectConfig, ToolConfig } from "../src/core/config.js";
 import { createProjectContext, getAdapter } from "../src/core/registry.js";
+import { listProjectFiles, SOURCE_IGNORE_GLOBS } from "../src/core/scan.js";
 
 let tmp: string;
 
@@ -90,5 +91,40 @@ describe("createProjectContext", () => {
     const p = project({ adapter: "angular" });
     const config = { ...toolConfig([p]), exclude: ["**/*.html"] };
     expect(rel(createProjectContext(p, config).files)).toEqual(["src/a.ts"]);
+  });
+});
+
+describe("ignored folders", () => {
+  beforeEach(() => {
+    for (const f of ["bin/cli.js", "obj/gen.js", "node_modules/x.js"]) {
+      fs.mkdirSync(path.dirname(path.join(tmp, f)), { recursive: true });
+      fs.writeFileSync(path.join(tmp, f), "", "utf8");
+    }
+  });
+
+  it("lists bin and obj only with the source ignore list, and dependencies never", () => {
+    expect(rel(listProjectFiles(tmp, ["**/*.js"]))).toEqual([]);
+    expect(rel(listProjectFiles(tmp, ["**/*.js"], undefined, SOURCE_IGNORE_GLOBS))).toEqual([
+      "bin/cli.js",
+      "obj/gen.js",
+    ]);
+  });
+
+  it("keeps the configured excludes on top of either list", () => {
+    expect(rel(listProjectFiles(tmp, ["**/*.js"], { exclude: ["obj/**"] }, SOURCE_IGNORE_GLOBS))).toEqual([
+      "bin/cli.js",
+    ]);
+  });
+
+  it("uses the adapter's ignore list for a project", () => {
+    const adapter = getAdapter("generic");
+    const p = project({ name: "svc", adapter: "generic", globs: ["**/*.js"] });
+    expect(rel(createProjectContext(p, toolConfig([p])).files)).toEqual([]);
+    adapter.ignoreGlobs = SOURCE_IGNORE_GLOBS;
+    try {
+      expect(rel(createProjectContext(p, toolConfig([p])).files)).toEqual(["bin/cli.js", "obj/gen.js"]);
+    } finally {
+      delete adapter.ignoreGlobs;
+    }
   });
 });

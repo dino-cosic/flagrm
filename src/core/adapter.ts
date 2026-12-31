@@ -28,6 +28,8 @@ export interface Adapter {
   id: AdapterId;
   /** Globs (relative to the project root) used when the project doesn't set `globs`. */
   defaultGlobs: string[];
+  /** Ignored folders, under `globs` and `include` alike; absent: `IGNORE_GLOBS`. */
+  ignoreGlobs?: string[];
   /** Candidate flag names for `flagrm list`. */
   discover(ctx: ProjectContext): Promise<FlagCandidate[]>;
   /**
