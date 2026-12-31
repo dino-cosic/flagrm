@@ -76,12 +76,8 @@ export function lexicalFlow(ctx: ProjectContext, flags: FlagRef[], language: Flo
   };
 
   const flagOf = flagMatcher(flags);
-  // A receiver only counts as written: a longer or qualified name may be something else, and a
-  // wrong name would be recorded in the baseline.
-  const aliasOf = (receiver: string) => {
-    const name = receiver.replace(/\s+/g, "");
-    return flags.find((f) => f.aliases.includes(name))?.flag;
-  };
+  // A receiver is a name, never a string: only the aliases.
+  const aliasOf = flagMatcher(flags, { literals: false });
   let evaluators: Evaluator[] = methods.length
     ? [
         {
@@ -125,13 +121,14 @@ function readSources(ctx: ProjectContext, language: FlowLanguage): Source[] {
 }
 
 /** A text that is a flag's literal, or one of its aliases, possibly qualified by a package or module. */
-function flagMatcher(flags: FlagRef[]): FlagMatcher {
+function flagMatcher(flags: FlagRef[], { literals = true } = {}): FlagMatcher {
   const patterns = flags.map((f) => {
-    const parts = [`(["'\`])${escapeRegExp(f.flag)}\\1`];
+    const parts = literals ? [`(["'\`])${escapeRegExp(f.flag)}\\1`] : [];
     for (const alias of f.aliases) {
       parts.push(`(?:[\\w$]+\\s*\\.\\s*)*${alias.split(".").map(escapeRegExp).join("\\s*\\.\\s*")}`);
     }
-    return { flag: f.flag, pattern: new RegExp(`^(?:${parts.join("|")})$`) };
+    // A flag without aliases has nothing to match by name.
+    return { flag: f.flag, pattern: new RegExp(parts.length ? `^(?:${parts.join("|")})$` : "(?!)") };
   });
   return (text) => patterns.find((p) => p.pattern.test(text))?.flag;
 }
