@@ -26,6 +26,8 @@ export interface FlagCalls {
 
 /** How many of the app's functions may lie between a call and the configured method. */
 const MAX_DEPTH = 5;
+/** An identifier, or a part of any other text that could be one. */
+const WORD = /[$\p{ID_Continue}\u200c\u200d]+/gu;
 const EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"];
 const IDENTIFIER = /[A-Za-z_$][\w$]*/g;
 
@@ -214,14 +216,28 @@ export function flagCalls(
     return undefined;
   };
 
+  /** The files, tests aside, that each word is written in: read once, however many names are looked up. */
+  let written: Map<string, string[]> | undefined;
+  const writtenIn = (name: string): string[] => {
+    if (!written) {
+      written = new Map();
+      for (const [file, text] of sources) {
+        if (isTest(file)) continue;
+        for (const word of new Set(text.match(WORD))) {
+          const files = written.get(word);
+          if (files) files.push(file);
+          else written.set(word, [file]);
+        }
+      }
+    }
+    return written.get(name) ?? [];
+  };
   /** The files that declare an export called `name`, by name. */
   const exporters = new Map<string, string[]>();
   const declaring = (name: string): string[] => {
     let found = exporters.get(name);
     if (!found) {
-      found = [...sources]
-        .filter(([file, text]) => !isTest(file) && text.includes(name) && declaresExport(parse(file), name))
-        .map(([file]) => file);
+      found = writtenIn(name).filter((file) => declaresExport(parse(file), name));
       exporters.set(name, found);
     }
     return found;
