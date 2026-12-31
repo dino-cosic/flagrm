@@ -84,11 +84,13 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
   const shared = candidates.some((c) => !c.camelCased && c.flag !== v.flag && camelKey(c.flag) === key);
   // A setting, annotation or call under another spelling of the same property (`newCheckout` for
   // `new-checkout`), where the project's adapter says both bind alike.
+  const properties = new Map(
+    v.projects.map(({ adapter, ctx }) => [ctx.name, { adapter, own: adapter.configKeys?.(v.flag)[0] }]),
+  );
   const sameProperty = (c: FlagCandidate) => {
-    const adapter = v.projects.find((p) => p.ctx.name === c.project)?.adapter;
-    const own = new Set(adapter?.configKeys?.(v.flag));
+    const { adapter, own } = properties.get(c.project) ?? {};
     const bound = c.source === "config" || c.source === "attribute" || c.source === "eval";
-    return bound && (adapter?.configKeys?.(c.flag).some((key) => own.has(key)) ?? false);
+    return bound && own !== undefined && adapter?.configKeys?.(c.flag)[0] === own;
   };
   for (const c of candidates) {
     if (c.flag !== v.flag && !sameProperty(c) && !(c.camelCased && c.flag === key && !shared)) continue;

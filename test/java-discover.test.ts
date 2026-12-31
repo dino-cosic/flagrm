@@ -442,6 +442,17 @@ describe("leftovers", () => {
     expect(result.findings).toEqual([]);
   });
 
+  // Both give FEATURES_NEW_CHECKOUT, and Spring still binds them apart: only the spelling
+  // without dashes says which property a name is.
+  it.each([
+    ["src/main/resources/application.yml", "features:\n  new:\n    checkout: true\n"],
+    ["src/main/resources/application.properties", "features.new.checkout=true\n"],
+    ["src/main/java/B.java", '@ConditionalOnProperty("features.new.checkout") class B {}\n'],
+    ["src/main/java/B.java", 'class B { boolean on(Client c) { return c.isEnabled("features.new_checkout"); } }\n'],
+  ])("takes the property in %s for another one: %s", async (file, text) => {
+    expect((await leftovers({ [file]: text })).findings).toEqual([]);
+  });
+
   it("leaves another flag's configuration alone", async () => {
     const result = await leftovers({
       ".env": "FEATURES_NEWCHECKOUTV2=true\nFEATURES_DARKMODE=true\n",
