@@ -86,6 +86,7 @@ describe("skills reference only real flagrm commands and options", () => {
     const lines = (f: string) => fs.readFileSync(path.join(ROOT, f), "utf8").split("\n").length;
     expect(lines("skills/flagrm-remove/SKILL.md")).toBeLessThan(110);
     expect(lines("skills/flagrm-review/SKILL.md")).toBeLessThan(60);
+    expect(lines("skills/flagrm-remove/patterns.md")).toBeLessThan(160);
   });
 
   it("keeps the commit message rules in the remove skill only: the review writes none", () => {

@@ -28,8 +28,8 @@ deterministic definition of "done":
 - **The agent doesn't stop early.** In Claude Code, a Stop hook keeps the
   agent from finishing until `verify` passes for the exact files on disk.
 
-Angular and .NET projects work out of the box, and so do [Go](#go) modules. Any
-other stack works through the generic adapter.
+Angular, .NET, React and Node projects work out of the box, and so do [Go](#go)
+modules. Any other stack works through the generic adapter.
 
 > **Status:** flagrm follows semantic versioning from 1.0. See
 > [Versioning](#versioning) for what a minor release won't break.
@@ -114,9 +114,9 @@ flowchart LR
 
 1. **`flagrm init`** asks which AI coding tools to set up (Claude Code,
    GitHub Copilot, Codex), with the ones the repository already uses
-   pre-selected. It writes `flagrm.config.yaml` for the Angular and .NET
-   projects and Go modules it finds, adds `.flagrm/` to `.gitignore`, and
-   installs each tool's files:
+   pre-selected. It writes `flagrm.config.yaml` for the Angular, .NET,
+   React and Node projects and Go modules it finds, adds `.flagrm/` to
+   `.gitignore`, and installs each tool's files:
 
    | Tool | Files |
    |---|---|
@@ -305,6 +305,9 @@ projects:
     build: dotnet build --no-incremental
     test: dotnet test --logger trx --results-directory TestResults
     testResults: ./backend/TestResults/*.trx
+  - name: shop
+    adapter: typescript                  # React and Node, TypeScript or JavaScript
+    path: ./shop                         # commands come from its package.json
   - name: service
     adapter: generic                     # any other stack
     path: ./service
@@ -363,6 +366,44 @@ setup files don't count as part of a removal, so generated output such as
 `graphify-out/` that changes during a session doesn't invalidate a passing
 verify or block the Stop hook. `--exclude` on the command line doesn't reach
 the Stop hook.
+
+### React and Node
+
+`adapter: typescript` is for React, Next.js, Express, Fastify, Koa and NestJS
+projects, in TypeScript or JavaScript. `init` finds a `package.json` with a
+`tsconfig.json` or `jsconfig.json`, with workspaces, or with one of those
+frameworks; a workspace is one project.
+
+| Default | What it is |
+|---|---|
+| Files | TypeScript, JavaScript, `.html`, `.vue`, `.svelte`, `.astro`, `.mdx`, JSON, YAML and `.env` files, `bin/` included |
+| `methods` | `isEnabled`, `isFeatureEnabled`, `hasFeature`, `getFlag`, `isOn`, `variation`, `boolVariation`, `getBooleanValue`, `useFlag`, `useFlags`, `useFeature`, `useFeatureIsOn`, `useFeatureFlagEnabled`, `useBooleanFlagValue`, `useBooleanFlagDetails`, `useBoolVariation` |
+| `build` | the `build` script, else `tsc --noEmit` when there is a `tsconfig.json`, run with the package manager of the nearest lock file |
+| `test` | the `test` script; for Jest, Vitest and Create React App with the flags that write results, so `verify` compares tests by name |
+
+A method called without arguments returns a flag object: in
+`const { newCheckout } = useFlags()` or `useFlags().newCheckout`, `newCheckout`
+is the flag of the config spelled that way (`new-checkout`, from any project).
+`verify` fails while such a read is left. flagrm also follows a flag into
+hooks and functions that only return it, module constants and one hop into a
+component's props.
+
+Known limits:
+
+- Flag mocks in test files (`{ newCheckout: true }`) aren't checked.
+- Flag objects are only read from a call of a configured method: add your own
+  `useShopFlags` to `methods`. A property spelled like two flags
+  (`new-checkout` and `new_checkout`) fails the removal of neither.
+- `.vue`, `.svelte`, `.astro` and `.mdx` files are searched for leftovers, but
+  flag objects aren't read in them.
+- Props are followed one hop, by component name, not into class components.
+  A flag read by a component (`<Feature name="x">`) is found, not followed.
+- A `.env` entry is found under the flag's own name, not as `VITE_NEW_CHECKOUT`.
+- A workspace whose test runners live only in its packages has no test names
+  by default: set `test` and `testResults`.
+- Put a custom output folder (`outDir`) under `exclude`.
+- An Nx Angular app without `angular.json` isn't detected: add it by hand with
+  `adapter: angular`.
 
 ### Go
 
