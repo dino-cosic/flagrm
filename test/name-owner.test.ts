@@ -175,6 +175,26 @@ describe("Python names", () => {
     expect(py("promo")).toEqual([["dark-mode"]]);
   });
 
+  it("doesn't take a keyword argument or a parameter for an assignment", () => {
+    write(
+      "api/calls.py",
+      [
+        'run(banner=is_enabled("dark-mode"))',
+        "run(",
+        '    footer=is_enabled("dark-mode"),',
+        ")",
+        'def f(header: bool = is_enabled("dark-mode")): pass',
+        'if (sidebar := is_enabled("dark-mode")):',
+        "    pass",
+        "",
+      ].join("\n"),
+    );
+    expect(py("banner")).toEqual([]);
+    expect(py("footer")).toEqual([]);
+    expect(py("header")).toEqual([]);
+    expect(py("sidebar")).toEqual([["dark-mode"]]);
+  });
+
   it("refuses a name that reads only another flag", async () => {
     const agent = { name: "dark_mode_on", kind: "wrapper" as const, source: "agent" as const };
     await expect(assertOwnNames(tmp, workspace(), "new-checkout", [agent])).rejects.toThrow(

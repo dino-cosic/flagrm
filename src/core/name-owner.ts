@@ -61,7 +61,7 @@ export function nameReads(
         if (mask[m.index] !== LEX_CODE) continue;
         const after = m.index + name.length;
         const end = lines
-          ? pythonSiteEnd(lines, text, m.index, after)
+          ? pythonSiteEnd(lines, text, mask, m.index, after)
           : isSite(text, mask, m.index, after)
             ? statementEnd(text, mask, after)
             : undefined;
@@ -114,13 +114,28 @@ function isSite(text: string, mask: Uint8Array, start: number, after: number): b
 }
 
 /** Where the Python declaration or assignment of the name at `start..after` ends, or undefined when it is neither. */
-function pythonSiteEnd(lines: PythonLine[], text: string, start: number, after: number): number | undefined {
+function pythonSiteEnd(
+  lines: PythonLine[],
+  text: string,
+  mask: Uint8Array,
+  start: number,
+  after: number,
+): number | undefined {
   const at = lineContaining(lines, start);
   if (at < 0) return undefined;
   if (/\b(?:def|class)[ \t]+$/.test(text.slice(lines[at].from, start))) return lines[blockEnd(lines, at) - 1].to;
   // `x =`, `x: T =` and `x :=`; a dictionary key or `if x:` has no `=` before a comma or the line's end.
   const rest = text.slice(after, lines[at].to);
-  return /^[ \t]*(?:=(?!=)|:=|:[^=,:{}\n]+=(?!=))/.test(rest) ? lines[at].to : undefined;
+  if (/^[ \t]*:=/.test(rest)) return lines[at].to;
+  if (!/^[ \t]*(?:=(?!=)|:[^=,:{}\n]+=(?!=))/.test(rest)) return undefined;
+  // Inside brackets it names a keyword argument or a parameter, which assigns nothing.
+  let depth = 0;
+  for (let i = lines[at].from; i < start; i++) {
+    if (mask[i] !== LEX_CODE) continue;
+    if ("([{".includes(text[i])) depth++;
+    else if (")]}".includes(text[i])) depth--;
+  }
+  return depth > 0 ? undefined : lines[at].to;
 }
 
 /** Where the statement or body starting at `from` ends: `;` or `,` at depth 0, a closing bracket below it, or a `{` body's `}`. */
