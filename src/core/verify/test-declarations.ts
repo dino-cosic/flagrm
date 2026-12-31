@@ -8,6 +8,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { globSync } from "tinyglobby";
 import { commentSyntax, computeLexicalMask, escapeRegExp, LEX_CODE, LEX_COMMENT, LEX_STRING } from "../scan.js";
 import { matchBracket } from "../text-utils.js";
 import type { ChangedTestFile } from "./removed-tests.js";
@@ -97,8 +98,8 @@ function split({ text, mask, code }: Code, from: number, to: number): string[] {
 
 // --- Go ------------------------------------------------------------------------
 
-/** The import path of the package in `dir`, from the nearest `go.mod`. */
-function goPackage(dir: string): string | undefined {
+/** The module of the nearest `go.mod` at or above `dir`: its directory and import path. */
+function goModule(dir: string): { root: string; name: string } | undefined {
   for (let at = dir; ; at = path.dirname(at)) {
     let mod: string | undefined;
     try {
@@ -108,16 +109,49 @@ function goPackage(dir: string): string | undefined {
     }
     if (mod !== undefined) {
       const name = /^module\s+"?([^\s"]+)/m.exec(mod)?.[1];
-      const below = path.relative(at, dir).split(path.sep).join("/");
-      return name && (below ? `${name}/${below}` : name);
+      return name ? { root: at, name } : undefined;
     }
     if (path.dirname(at) === at) return undefined;
   }
 }
 
+/** The directories of a module's own packages that have tests. */
+function goTestDirs(root: string): string[] {
+  const find = (pattern: string) =>
+    globSync(pattern, {
+      cwd: root,
+      expandDirectories: false,
+      ignore: ["**/vendor/**", "**/testdata/**", "**/node_modules/**"],
+    }).map((file) => path.dirname(path.join(root, file)));
+  const nested = find("*/**/go.mod");
+  return find("**/*_test.go").filter((dir) => !nested.some((n) => dir === n || dir.startsWith(`${n}${path.sep}`)));
+}
+
+/**
+ * Whether a result's classname names the package in `dir`. Some reporters
+ * write less than the import path: the last element (`cart`) or the path below
+ * the module (`internal/cart`, `.` for its root). Such a name only counts when
+ * no other package with tests ends with it too.
+ */
+function namesGoPackage(owner: string, dir: string): boolean {
+  const module = goModule(dir);
+  if (!module) return false;
+  const importPath = (of: string) => [module.name, ...path.relative(module.root, of).split(path.sep)].join("/");
+  const pkg = dir === module.root ? module.name : importPath(dir);
+  if (owner === module.name || owner.startsWith(`${module.name}/`)) return owner === pkg;
+  if (owner === ".") return dir === module.root;
+  const ends = (p: string) => p === owner || p.endsWith(`/${owner}`);
+  return (
+    ends(pkg) &&
+    goTestDirs(module.root).every(
+      (other) => other === dir || !ends(other === module.root ? module.name : importPath(other)),
+    )
+  );
+}
+
 /** `TestPrice` or `TestPrice/off`: the function, and the string literals in it that spell the subtest. */
 function goQuery(owner: string, own: string, rel: string, { root }: TestLocation): Query | undefined {
-  if (goPackage(path.dirname(path.join(root, rel))) !== owner) return undefined;
+  if (!namesGoPackage(owner, path.dirname(path.join(root, rel)))) return undefined;
   const segments = own.split("/");
   // Go numbers a repeated subtest name (`off#01`).
   const row = segments.length > 1 ? segments[segments.length - 1].replace(/#\d+$/, "") : undefined;

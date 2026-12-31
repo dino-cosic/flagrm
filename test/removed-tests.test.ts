@@ -317,6 +317,56 @@ describe("tests matched by their declaration", () => {
       expect(result).toMatchObject({ deleted: [removed[0]], unexplained: [removed[1], removed[2]] });
     });
 
+    // go-junit-report 1.x and gotestsum's `--junitfile-testcase-classname` write less than the import path.
+    describe("with a short or relative classname", () => {
+      const test = "package p\n\nfunc TestPrice(t *testing.T) {}\n";
+      const gone = { "internal/cart/price_test.go": "package p\n" };
+      const price = (classname: string) => name("TestPrice", classname);
+
+      it("finds the package by the end of its import path", () => {
+        const removed = [price("cart"), price("internal/cart"), price("example.com/shop/internal/cart")];
+        const result = classify({ ...MOD, "internal/cart/price_test.go": test }, gone, removed);
+        expect(result).toMatchObject(deleted(removed));
+      });
+
+      it("finds the root package by the module's name or as `.`", () => {
+        const removed = [price("shop"), price(".")];
+        const result = classify({ ...MOD, "price_test.go": test }, { "price_test.go": "package p\n" }, removed);
+        expect(result).toMatchObject(deleted(removed));
+      });
+
+      it("matches whole path elements only", () => {
+        const removed = [price("art"), price("ternal/cart"), price("other/cart")];
+        const result = classify({ ...MOD, "internal/cart/price_test.go": test }, gone, removed);
+        expect(result).toMatchObject(unexplained(removed));
+      });
+
+      it("leaves a name that two packages with tests share unexplained", () => {
+        const files = { ...MOD, "internal/cart/price_test.go": test, "api/cart/api_test.go": "package p\n" };
+        const result = classify(files, gone, [price("cart"), price("internal/cart")]);
+        expect(result).toMatchObject({ deleted: [price("internal/cart")], unexplained: [price("cart")] });
+      });
+
+      it("doesn't count packages without tests, vendored ones, test data or another module", () => {
+        const files = {
+          ...MOD,
+          "internal/cart/price_test.go": test,
+          "a/cart/cart.go": "package p\n",
+          "vendor/x/cart/x_test.go": test,
+          "testdata/cart/x_test.go": test,
+          "tools/go.mod": "module example.com/tools\n",
+          "tools/cart/x_test.go": test,
+        };
+        expect(classify(files, gone, [price("cart")])).toMatchObject(deleted([price("cart")]));
+      });
+
+      it("keeps a full import path exact", () => {
+        const removed = [price("example.com/shop/cart"), price("example.com/shop")];
+        const result = classify({ ...MOD, "internal/cart/price_test.go": test }, gone, removed);
+        expect(result).toMatchObject(unexplained(removed));
+      });
+    });
+
     it("reads the module path of the nearest go.mod", () => {
       const test = "package p\n\nfunc TestPrice(t *testing.T) {}\n";
       const removed = [name("TestPrice", "example.com/api/order")];

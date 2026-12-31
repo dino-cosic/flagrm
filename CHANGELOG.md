@@ -17,7 +17,9 @@ contain breaking changes.
 - Go, Java and Python tests are matched by their declaration, in their own
   file: a removed subtest or parameterized row counts as deleted, and a
   deletion elsewhere no longer explains a test that stopped running. A Go
-  test is found through the module path in `go.mod`.
+  test is found through the module path in `go.mod`. The short
+  and relative classnames that some JUnit reporters write are read too, unless
+  two packages with tests share the name.
 - The warning that none of a changed file's tests ran is no longer given for
   files that aren't code, or for Go and Python files that declare no test
   (`conftest.py`).
