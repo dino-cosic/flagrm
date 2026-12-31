@@ -61,6 +61,11 @@ export interface FlagCandidate {
   state?: ConfigState;
   /** For a `conditional` config value: the feature filter names (`Percentage`, `Targeting`, ...). */
   filters?: string[];
+  /**
+   * Read as a property of a flag object (`useFlags().newCheckout`): `flag` is
+   * the property until it is resolved to the known flag spelled that way.
+   */
+  camelCased?: boolean;
 }
 
 /** Where a flag name is declared in code. */

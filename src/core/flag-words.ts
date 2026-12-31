@@ -17,6 +17,18 @@ export function words(name: string): string[] {
   return (name.match(/[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+[0-9]*|[A-Z]+[0-9]*|[0-9]+/g) ?? []).map((w) => w.toLowerCase());
 }
 
+/**
+ * `new-checkout`, `new_checkout`, `NewCheckout` → `newCheckout`: the property
+ * LaunchDarkly's React SDK (lodash `camelCase`) gives a flag key.
+ */
+export function camelKey(flag: string): string {
+  return flag
+    .split(/[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[0-9])(?=[a-z])/)
+    .filter(Boolean)
+    .map((word, i) => (i ? word[0].toUpperCase() + word.slice(1).toLowerCase() : word.toLowerCase()))
+    .join("");
+}
+
 /** Words of the flag's recorded names */
 export function flagWords(names: Array<Pick<RecordedName, "name">>): Set<string> {
   return new Set(names.flatMap((n) => words(n.name)).filter((w) => !GENERIC.has(w)));
