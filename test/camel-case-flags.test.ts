@@ -272,3 +272,51 @@ describe("defaults beside a flag object", () => {
     expect(await flags()).toEqual([["new-checkout", "api"]]);
   });
 });
+
+describe("a hook that can't be traced to its declaration", () => {
+  const API = 'export const checkout = () => boolVariation("new-checkout");\n';
+  const GONE = { "api/checkout.ts": "export const checkout = () => 2;\n" };
+  const HOOK = "export const useAppFlags = () => useFlags();\n";
+  const DEFAULT = "export default function useAppFlags() { return useFlags(); }\n";
+  const read = (line: string, hook = "useAppFlags") => `${line}\n${hook}().newCheckout;\n`;
+
+  it.each([
+    ["an auto-import", { "web/a.ts": HOOK, "web/b.ts": read("") }],
+    ["a default import through an alias", { "web/a.ts": DEFAULT, "web/b.ts": read('import useF from "@/a";', "useF") }],
+    [
+      "an alias of a name two files export",
+      {
+        "web/a.ts": HOOK,
+        "web/c.ts": "export const useAppFlags = () => 1;\n",
+        "web/b.ts": read('import { useAppFlags } from "@/a";'),
+      },
+    ],
+  ])("fails leftovers behind %s, without being listed or recorded", async (_name, files) => {
+    repository({ "api/checkout.ts": API, ...files });
+    expect(await flags()).toEqual([["new-checkout", "api"]]);
+    expect((await leftovers("new-checkout", GONE)).found).toEqual(["fail web/b.ts"]);
+    const baseline = fs.readFileSync(path.join(tmp, ".flagrm/new-checkout/baseline.json"), "utf8");
+    expect(baseline).not.toContain("web/b.ts");
+  });
+
+  it.each([
+    ["a package's import", { "web/a.ts": HOOK, "web/b.ts": read('import { useAppFlags } from "some-lib";') }],
+    ["a package's default import", { "web/a.ts": DEFAULT, "web/b.ts": read('import useF from "some-lib";', "useF") }],
+    ["a local declaration", { "web/a.ts": HOOK, "web/b.ts": read("const useAppFlags = () => ({});") }],
+    [
+      "a resolved function that is no hook",
+      {
+        "web/a.ts": HOOK,
+        "web/c.ts": "export const useAppFlags = () => 1;\n",
+        "web/b.ts": read('import { useAppFlags } from "./c";'),
+      },
+    ],
+    [
+      "an alias of a name only other functions export",
+      { "web/c.ts": "export const useAppFlags = () => 1;\n", "web/b.ts": read('import { useAppFlags } from "@/c";') },
+    ],
+  ])("passes behind %s", async (_name, files) => {
+    repository({ "api/checkout.ts": API, ...files });
+    expect((await leftovers("new-checkout", GONE)).status).toBe("pass");
+  });
+});

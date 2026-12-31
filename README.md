@@ -401,11 +401,10 @@ Known limits:
   service method, a hook of another configured project (or add them to
   `methods`), an object passed as a prop or argument, or a `withLDConsumer`
   component from another file.
-- The same goes for a hook imported through a path alias when two files export
-  its name, or as a default import, and for one that isn't imported at all
-  (auto-imports).
-- A read from an expression that holds another object too
-  (`props.flags ?? useFlags()`) fails `verify`, but isn't listed or recorded.
+- A read flagrm isn't sure of fails `verify`, but isn't listed or recorded: a
+  hook nothing imports (auto-imports), one behind a path alias that two files
+  export or that is a default import, and an expression that holds another
+  object too (`props.flags ?? useFlags()`).
 - A property spelled like two flags (`new-checkout` and `new_checkout`) fails
   the removal of neither.
 - `.vue`, `.svelte`, `.astro` and `.mdx` files are searched for leftovers, but

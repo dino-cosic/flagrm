@@ -120,7 +120,8 @@ describe("a hook that returns the flag object", () => {
   ])("is matched by its exported name through %s, when one file exports it", async (_name, config, from) => {
     const files = { ...config, "src/flags.ts": HOOK, "src/A.tsx": use(from) };
     expect(await read(files)).toEqual(found("newCheckout"));
-    expect(await read({ ...files, "src/other.ts": "export const useAppFlags = () => 1;\n" })).toEqual(NOTHING);
+    const other = { "src/other.ts": "export const useAppFlags = () => 1;\n" };
+    expect(await read({ ...files, ...other })).toEqual(unsure("newCheckout"));
   });
 
   it("is found under a base URL, whoever else exports its name", async () => {
@@ -132,10 +133,14 @@ describe("a hook that returns the flag object", () => {
   it.each([
     ["a package", use("some-lib")],
     ["a scoped package", use("@vendor/flags")],
-    ["no import at all", "export const A = () => useAppFlags().newCheckout;\n"],
   ])("isn't matched by name with %s", async (_name, code) => {
     const files = { "tsconfig.json": '{"compilerOptions":{"paths":{"*":["./types/*"]}}}', "src/flags.ts": HOOK };
     expect(await read({ ...files, "src/A.tsx": code })).toEqual(NOTHING);
+  });
+
+  it("is left out of list, but not of leftovers, when nothing binds its name", async () => {
+    const code = "export const A = () => useAppFlags().newCheckout;\n";
+    expect(await read({ "src/flags.ts": HOOK, "src/A.tsx": code })).toEqual(unsure("newCheckout"));
   });
 
   it("isn't one when it only compares the object", async () => {

@@ -4,8 +4,9 @@
  * (`const useAppFlags = () => useFlags()`). A call is followed to what its
  * name is bound to: a declaration of the file, else what it imports. Through
  * a path alias or a workspace package, the one file that exports the name is
- * taken; a dependency, or a name bound to nothing, gives nothing. A function
- * that may return something else instead only `maybe` gives a flag object.
+ * taken; a dependency gives nothing. Only `maybe` a flag object come the name
+ * of one of these functions that nothing binds, a path alias several files
+ * could answer, and a function that may return something else instead.
  */
 
 import path from "node:path";
@@ -14,7 +15,7 @@ import { memo } from "../../core/memo.js";
 import { returnedValue } from "./holders.js";
 import type { Modules } from "./modules.js";
 
-/** `yes`; `maybe`, when the function may return something else instead; `no`. */
+/** `yes`; `maybe`, when it can't be told for certain; `no`. */
 export type FlagCall = "yes" | "maybe" | "no";
 
 export interface FlagCalls {
@@ -158,24 +159,27 @@ export function flagCalls(
   const names = new Set<string>();
   let anyDefault = false;
 
+  const byName = (name: string): FlagCall => (names.has(name) ? "maybe" : "no");
+
   const of = (call: ts.CallExpression, file: string, depth = 0): FlagCall => {
     if (call.arguments.length > 0) return "no";
     const callee = call.expression;
     if (ts.isIdentifier(callee)) {
       if (methods.includes(callee.text)) return "yes";
       const binding = lookup(call, callee.text);
-      return binding ? follow(binding, file, depth) : "no";
+      // Bound to nothing here, as with auto-imports.
+      return binding ? follow(binding, file, depth, callee.text) : byName(callee.text);
     }
     if (!ts.isPropertyAccessExpression(callee)) return "no";
     const name = callee.name.text;
     if (methods.includes(name)) return "yes";
     const object = ts.isIdentifier(callee.expression) ? lookup(call, callee.expression.text) : undefined;
-    return object?.kind === "import" && object.name === "*" ? imported(file, { ...object, name }, depth) : "no";
+    return object?.kind === "import" && object.name === "*" ? imported(file, { ...object, name }, name, depth) : "no";
   };
 
-  const follow = (binding: Binding, file: string, depth: number): FlagCall => {
+  const follow = (binding: Binding, file: string, depth: number, local: string): FlagCall => {
     if (binding.kind === "fn") return wrapper(binding.fn, file, depth);
-    return binding.kind === "import" ? imported(file, binding, depth) : "no";
+    return binding.kind === "import" ? imported(file, binding, local, depth) : "no";
   };
 
   const wrapper = (fn: ts.Node, file: string, depth: number): FlagCall => {
@@ -226,14 +230,18 @@ export function flagCalls(
   const imported = (
     file: string,
     binding: { from: string; name: string },
+    local: string,
     depth: number,
     seen = new Set<string>(),
   ): FlagCall => {
     let target = resolve(file, binding.from);
-    // Every file has its own default export: the name says nothing about which.
-    if (!target && binding.name !== "default" && names.has(binding.name) && modules.isOwn(binding.from)) {
+    if (!target && modules.isOwn(binding.from)) {
+      // Every file has its own default export: the name says nothing about which.
+      if (binding.name === "default") return anyDefault ? "maybe" : byName(local);
+      if (!names.has(binding.name)) return "no";
       const found = declaring(binding.name);
-      if (found.length === 1) target = found[0];
+      if (found.length > 1) return anyExports(found, binding.name, depth);
+      target = found[0];
     }
     if (!target) return "no";
     // Only a search that starts here is complete: one on the way may have met a cycle.
@@ -242,6 +250,19 @@ export function flagCalls(
     if (known !== undefined) return known;
     const found = exported(target, binding.name, depth, seen);
     if (key !== undefined) exports.set(key, found);
+    return found;
+  };
+  /** Whether one of several files that export `name` may give a flag object. */
+  const several = new Map<string, FlagCall>();
+  const anyExports = (files: string[], name: string, depth: number): FlagCall => {
+    const key = `${name}\0${depth}`;
+    let found = several.get(key);
+    if (!found) {
+      // Set first: one of them may import the name the same way.
+      several.set(key, "no");
+      found = files.some((file) => exported(file, name, depth, new Set()) !== "no") ? "maybe" : "no";
+      several.set(key, found);
+    }
     return found;
   };
   /** What was found for an export, so a file is read once however often it is called. */
@@ -256,7 +277,7 @@ export function flagCalls(
     const local = (own: string): FlagCall => {
       const binding = bindingsOf(sf).get(own);
       if (!binding) return "no";
-      return binding.kind === "import" ? imported(file, binding, depth, seen) : follow(binding, file, depth);
+      return binding.kind === "import" ? imported(file, binding, own, depth, seen) : follow(binding, file, depth, own);
     };
     const stars: string[] = [];
     for (const statement of sf.statements) {
@@ -282,11 +303,11 @@ export function flagCalls(
         if (!element) continue;
         const original = (element.propertyName ?? element.name).text;
         if (specifier === undefined) return local(original);
-        return imported(file, { from: specifier, name: original }, depth, seen);
+        return imported(file, { from: specifier, name: original }, original, depth, seen);
       }
     }
     for (const from of stars) {
-      const found = imported(file, { from, name }, depth, seen);
+      const found = imported(file, { from, name }, name, depth, seen);
       if (found !== "no") return found;
     }
     // CommonJS: `module.exports = { useAppFlags }`.
@@ -335,11 +356,13 @@ export function flagCalls(
     const known = names.size;
     // What was looked up before these names were known may differ now.
     exports.clear();
+    several.clear();
     for (const file of read) declare(file);
     if (next.length === 0 && names.size === known) break;
     wanted = mentions;
   }
   exports.clear();
+  several.clear();
 
   return { of: (call, file) => of(call, file), mentions };
 }
