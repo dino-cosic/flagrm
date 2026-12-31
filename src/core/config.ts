@@ -10,7 +10,7 @@ import {
 import { UsageError } from "./errors.js";
 import { isObject, splitList } from "./util.js";
 
-export const ADAPTER_IDS = ["angular", "dotnet", "typescript", "go", "generic"] as const;
+export const ADAPTER_IDS = ["angular", "dotnet", "typescript", "go", "java", "generic"] as const;
 
 export type AdapterId = (typeof ADAPTER_IDS)[number];
 
