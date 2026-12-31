@@ -7,6 +7,7 @@ import { discoverInText } from "../../core/discover.js";
 import { isTestPath } from "../../core/scan.js";
 import type { FlagCandidate } from "../../core/types.js";
 import { flagObjectReads } from "./flag-objects.js";
+import { projectModules } from "./modules.js";
 import { discoverRegistries, REGISTRY_NAME } from "./registries.js";
 import { SOURCE_FILE } from "./unused.js";
 import { flagCalls } from "./wrappers.js";
@@ -28,7 +29,9 @@ export function discoverTypeScriptFlags(ctx: ProjectContext): FlagCandidate[] {
     if (!sf) parsed.set(file, (sf = ts.createSourceFile(file, sources.get(file) ?? "", ts.ScriptTarget.Latest, true)));
     return sf;
   };
-  const calls = flagCalls(sources, methods, parse, (file) => isTestPath(path.relative(ctx.root, file)));
+  const calls = flagCalls(sources, methods, projectModules(ctx), parse, (file) =>
+    isTestPath(path.relative(ctx.root, file)),
+  );
   for (const [file, text] of sources) {
     const registries = REGISTRY_NAME.test(text);
     const objects = methods.some((m) => text.includes(m)) || text.includes("withLDConsumer") || calls.mentions(text);

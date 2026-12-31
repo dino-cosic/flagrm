@@ -385,10 +385,14 @@ A method called without arguments returns a flag object: in
 `const { newCheckout } = useFlags()` or `useFlags().newCheckout`, `newCheckout`
 is the flag of the config spelled that way (`new-checkout`, from any project).
 A function of your own that only returns the object
-(`const useAppFlags = () => useFlags()`), imported by a relative path, counts
-too, and so does the `flags` prop of a `withLDConsumer` component. `verify` fails while such a read is left. flagrm also follows a flag into
-hooks and functions that only return it, module constants and one hop into a
-component's props.
+(`const useAppFlags = () => useFlags()`) counts too, and so does the `flags`
+prop of a `withLDConsumer` component. `verify` fails while such a read is left.
+flagrm also follows a flag into hooks and functions that only return it, module
+constants and one hop into a component's props.
+
+Your own function is followed to where it is imported from: by a relative path
+or `baseUrl`, or, through a path alias or a workspace package, when exactly one
+file exports that name.
 
 Known limits:
 
@@ -397,8 +401,11 @@ Known limits:
   service method, a hook of another configured project (or add them to
   `methods`), an object passed as a prop or argument, or a `withLDConsumer`
   component from another file.
-- A read flagrm isn't sure of (a hook imported through a path alias,
-  `props.flags ?? useFlags()`) fails `verify`, but isn't listed or recorded.
+- The same goes for a hook imported through a path alias when two files export
+  its name, or as a default import, and for one that isn't imported at all
+  (auto-imports).
+- A read from an expression that holds another object too
+  (`props.flags ?? useFlags()`) fails `verify`, but isn't listed or recorded.
 - A property spelled like two flags (`new-checkout` and `new_checkout`) fails
   the removal of neither.
 - `.vue`, `.svelte`, `.astro` and `.mdx` files are searched for leftovers, but

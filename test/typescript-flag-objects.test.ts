@@ -105,10 +105,42 @@ describe("a hook that returns the flag object", () => {
   });
 
   it.each([
-    ["an import flagrm can't resolve", use("@/flags")],
+    [
+      "a path alias of tsconfig.json",
+      { "tsconfig.json": '{"compilerOptions":{"paths":{"app/*":["./src/*"]}}}' },
+      "app/flags",
+    ],
+    [
+      "a path alias of an app tsconfig",
+      { "tsconfig.app.json": '{"compilerOptions":{"paths":{"$lib/*":["./src/*"]}}}' },
+      "$lib/flags",
+    ],
+    ["a workspace package", { "packages/flags/package.json": '{"name":"@shop/flags"}' }, "@shop/flags"],
+    ["an `@/` alias of the bundler", {}, "@/flags"],
+  ])("is matched by its exported name through %s, when one file exports it", async (_name, config, from) => {
+    const files = { ...config, "src/flags.ts": HOOK, "src/A.tsx": use(from) };
+    expect(await read(files)).toEqual(found("newCheckout"));
+    expect(await read({ ...files, "src/other.ts": "export const useAppFlags = () => 1;\n" })).toEqual(NOTHING);
+  });
+
+  it("is found under a base URL, whoever else exports its name", async () => {
+    const files = { "tsconfig.json": '{"compilerOptions":{"baseUrl":"src"}}', "src/flags.ts": HOOK };
+    const other = { "src/other.ts": "export const useAppFlags = () => 1;\n" };
+    expect(await read({ ...files, ...other, "src/A.tsx": use("flags") })).toEqual(found("newCheckout"));
+  });
+
+  it.each([
+    ["a package", use("some-lib")],
+    ["a scoped package", use("@vendor/flags")],
     ["no import at all", "export const A = () => useAppFlags().newCheckout;\n"],
-  ])("is left out of list, but not of leftovers, with %s", async (_name, code) => {
-    expect(await read({ "src/flags.ts": HOOK, "src/A.tsx": code })).toEqual(unsure("newCheckout"));
+  ])("isn't matched by name with %s", async (_name, code) => {
+    const files = { "tsconfig.json": '{"compilerOptions":{"paths":{"*":["./types/*"]}}}', "src/flags.ts": HOOK };
+    expect(await read({ ...files, "src/A.tsx": code })).toEqual(NOTHING);
+  });
+
+  it("isn't one when it only compares the object", async () => {
+    const hook = "export const useAppFlags = () => useFlags() === other;\n";
+    expect(await read({ "src/flags.ts": hook, "src/A.tsx": use("./flags") })).toEqual(NOTHING);
   });
 
   it("isn't one when it calls with an argument", async () => {

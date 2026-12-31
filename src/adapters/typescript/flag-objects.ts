@@ -6,7 +6,7 @@
 
 import ts from "typescript";
 import { memo } from "../../core/memo.js";
-import { type FlagCall, lookup, patternNames } from "./wrappers.js";
+import { lookup, patternNames } from "./wrappers.js";
 
 export { camelKey } from "../../core/flag-words.js";
 
@@ -17,7 +17,7 @@ export interface FlagObjectRead {
   /** `flags.newCheckout`, for member reads. */
   access?: string;
   line: number;
-  /** It may be of something else: the call, or the way to it, can't be read with certainty. */
+  /** It may be of something else: the expression it is read from holds another object too. */
   uncertain?: boolean;
 }
 
@@ -154,14 +154,14 @@ function declaringScope(node: ts.Node, name: string): ts.Node {
 /** Calls of a configured method without arguments, and nothing else. */
 const methodCalls =
   (methods: string[]) =>
-  (call: ts.CallExpression): FlagCall => {
+  (call: ts.CallExpression): boolean => {
     const callee = call.expression;
     const name = ts.isPropertyAccessExpression(callee)
       ? callee.name.text
       : ts.isIdentifier(callee)
         ? callee.text
         : undefined;
-    return call.arguments.length === 0 && name && methods.includes(name) ? "yes" : "no";
+    return call.arguments.length === 0 && name !== undefined && methods.includes(name);
   };
 
 /** The function component `withLDConsumer()(component)` wraps, when it is in the file. */
@@ -184,7 +184,7 @@ function consumer(call: ts.CallExpression): ts.FunctionLikeDeclaration | undefin
 export function flagReadNodes(
   sf: ts.SourceFile,
   methods: string[],
-  flagCall: (call: ts.CallExpression) => FlagCall = methodCalls(methods),
+  flagCall: (call: ts.CallExpression) => boolean = methodCalls(methods),
 ): FlagReadNode[] {
   const out: FlagReadNode[] = [];
   const lineOf = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
@@ -291,9 +291,8 @@ export function flagReadNodes(
     if (ts.isCallExpression(node)) {
       const component = consumer(node);
       if (component) consumed(component);
-      const given = flagCall(node);
-      if (given !== "no") {
-        const { object, origin } = wrapped(node, given === "maybe" ? { ...CERTAIN, uncertain: true } : CERTAIN);
+      if (flagCall(node)) {
+        const { object, origin } = wrapped(node);
         used(object, origin);
       }
     }
@@ -349,7 +348,7 @@ export function flagReadNodes(
 export function flagObjectReads(
   sf: ts.SourceFile,
   methods: string[],
-  flagCall?: (call: ts.CallExpression) => FlagCall,
+  flagCall?: (call: ts.CallExpression) => boolean,
 ): FlagObjectRead[] {
   return flagReadNodes(sf, methods, flagCall).map((r) => r.read);
 }

@@ -171,3 +171,46 @@ describe("a flag object that isn't read straight from the configured method", ()
     expect((await leftovers("new-checkout", GONE)).found).toEqual(["fail web/A.jsx"]);
   });
 });
+
+describe("the app's hooks through list and verify", () => {
+  const API = 'export const checkout = () => boolVariation("new-checkout");\n';
+  const GONE = { "api/checkout.ts": "export const checkout = () => 2;\n" };
+  const HOOK = "export const useAppFlags = () => useFlags();\n";
+
+  it.each([
+    ["a renamed import", HOOK, 'import { useAppFlags as useF } from "./a";\nuseF().newCheckout;\n'],
+    [
+      "a default export under another name",
+      "export default function useAppFlags() { return useFlags(); }\n",
+      'import useF from "./a";\nuseF().newCheckout;\n',
+    ],
+  ])("fails leftovers behind %s", async (_name, hook, code) => {
+    repository({ "api/checkout.ts": API, "web/a.ts": hook, "web/b.ts": code });
+    expect(await flags()).toEqual([["new-checkout", "api web"]]);
+    expect((await leftovers("new-checkout", GONE)).found).toEqual(["fail web/b.ts"]);
+  });
+
+  const LOAD = "export function load() { return useFlags(); }\n";
+  it.each([
+    [
+      "a package's function of the same name",
+      LOAD,
+      'import { load } from "some-lib";\nload().newCheckout;\nload().customerName;\n',
+    ],
+    [
+      "a function of the file's own",
+      LOAD,
+      "function load() { return { total: 1 }; }\nload().total;\nload().newCheckout;\n",
+    ],
+    ["a key set after a spread", "", "const all = { ...useFlags(), theme: 1 };\nall.theme;\n"],
+    [
+      "a comparison with the object",
+      "export const same = () => useFlags() === other;\n",
+      'import { same } from "./a";\nsame().total;\n',
+    ],
+  ])("takes nothing from %s for a flag", async (_name, hook, code) => {
+    repository({ "api/checkout.ts": API, "web/a.ts": hook, "web/b.ts": code });
+    expect(await flags()).toEqual([["new-checkout", "api"]]);
+    expect((await leftovers("new-checkout", GONE)).status).toBe("pass");
+  });
+});

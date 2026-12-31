@@ -23,6 +23,7 @@ import {
   skipNot,
   type TsFile,
 } from "./holders.js";
+import { projectModules } from "./modules.js";
 import { componentProps } from "./props.js";
 import { DECLARATION_FILE, SOURCE_FILE } from "./unused.js";
 import { flagCalls } from "./wrappers.js";
@@ -121,7 +122,9 @@ function flagObjects(
     if (!sf) parsed.set(file, (sf = ts.createSourceFile(file, sources.get(file) ?? "", ts.ScriptTarget.Latest, true)));
     return sf;
   };
-  const calls = flagCalls(sources, methods, parse, (file) => isTestPath(path.relative(ctx.root, file)));
+  const calls = flagCalls(sources, methods, projectModules(ctx), parse, (file) =>
+    isTestPath(path.relative(ctx.root, file)),
+  );
   for (const { file, text, sf } of files) {
     const reading = methods.some((m) => text.includes(m)) || text.includes("withLDConsumer") || calls.mentions(text);
     if (!reading) continue;

@@ -111,3 +111,21 @@ describe("flag object discovery on large sources", { timeout: 120_000 }, () => {
     expect(performance.now() - started).toBeLessThan(LIMIT);
   });
 });
+
+describe("one hook imported by many files", { timeout: 120_000 }, () => {
+  it.each(["./hooks", "@/hooks"])("is looked up once for all of them, through %s", async (from) => {
+    const files: Record<string, string> = {
+      "flagrm.config.yaml": "projects:\n  - { name: web, adapter: typescript, path: . }\n",
+      "hooks.ts": `${big((i) => `export const k${i} = ${i};\n`, SIZE / 2)}export const useApp = () => useFlags();\n`,
+    };
+    for (let i = 0; i < COUNT; i++) files[`f${i}.ts`] = `import { useApp } from "${from}";\nuseApp().newCheckout;\n`;
+    for (const [rel, text] of Object.entries(files)) fs.writeFileSync(path.join(tmp, rel), text);
+    const config = loadConfig({}, tmp);
+    const ctx = createProjectContext(config.projects[0], config);
+    for (const file of ctx.files) ctx.text(file);
+    const started = performance.now();
+    const found = await getAdapter("typescript").discover(ctx);
+    expect(found).toHaveLength(COUNT);
+    expect(performance.now() - started).toBeLessThan(LIMIT);
+  });
+});
