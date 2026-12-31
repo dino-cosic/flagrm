@@ -193,11 +193,14 @@ describe("orphanFindings in Python", () => {
         "class LegacyPricer:",
         "    pass",
         "",
+        "def pick_legacy[T](cart: T) -> T:",
+        "    return cart",
+        "",
       ].join("\n"),
     );
     write(
       "shop/use.py",
-      "from shop.legacy import *\nprint(LEGACY_LIMIT, legacy_rate, place_order_legacy, refund_legacy, LegacyPricer)\n",
+      "from shop.legacy import *\nprint(LEGACY_LIMIT, legacy_rate, place_order_legacy, refund_legacy, LegacyPricer, pick_legacy)\n",
     );
     commit();
     write("shop/use.py", "from shop.legacy import *\n");
@@ -205,6 +208,7 @@ describe("orphanFindings in Python", () => {
       "legacy.py:1 LEGACY_LIMIT",
       "legacy.py:10 LegacyPricer",
       "legacy.py:2 legacy_rate",
+      "legacy.py:13 pick_legacy",
       "legacy.py:4 place_order_legacy",
       "legacy.py:7 refund_legacy",
     ]);

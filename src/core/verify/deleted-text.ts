@@ -103,7 +103,7 @@ function testName(text: string, index: number): string | undefined {
   const before = text.slice(0, index);
   let name: string | undefined;
   for (const m of before.matchAll(
-    /\b(?:it|test)\s*\(\s*(['"`])((?:(?!\1).)*)\1|\b(?:public|internal)\s+(?:async\s+)?(?:Task|void)\s+(\w+)\s*\(|\bfunc\s+(Test\w+)\s*\(|\bdef\s+(test\w*)\s*\(/g,
+    /\b(?:it|test)\s*\(\s*(['"`])((?:(?!\1).)*)\1|\b(?:public|internal)\s+(?:async\s+)?(?:Task|void)\s+(\w+)\s*\(|\bfunc\s+(Test\w+)\s*\(|\bdef\s+(test\w*)\s*[([]/g,
   )) {
     name = m[2] ?? m[3] ?? m[4] ?? m[5];
   }

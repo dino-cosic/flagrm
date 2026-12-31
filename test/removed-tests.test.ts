@@ -200,6 +200,7 @@ describe("declaredTests", () => {
   it("finds Python coroutine tests", () => {
     const py = "class TestCart:\n    async def test_quote(self):\n        pass\n\nasync def test_total():\n    pass\n";
     expect(declaredTests(py, "test_cart.py")).toEqual(["test_quote", "test_total"]);
+    expect(declaredTests("def test_a[T](value: T):\n    pass\n", "test_a.py")).toEqual(["test_a"]);
   });
 });
 

@@ -179,7 +179,7 @@ describe("tests of deleted text in Python", () => {
     write(
       tests,
       [
-        "async def test_title_off():",
+        "async def test_title_off[T]():",
         '    assert title(False) == "Old checkout page"',
         "",
         "def test_comment():",

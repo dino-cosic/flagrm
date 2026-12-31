@@ -98,7 +98,7 @@ export function declares(file: string, line: string, name: string): boolean {
   if (file.endsWith(".py")) {
     // `name=value,` on a line of its own is a keyword argument, not a variable.
     return (
-      new RegExp(`^\\s*(?:(?:async\\s+)?def\\s+${n}\\s*\\(|class\\s+${n}\\b)`).test(line) ||
+      new RegExp(`^\\s*(?:(?:async\\s+)?def\\s+${n}\\s*[([]|class\\s+${n}\\b)`).test(line) ||
       (new RegExp(`^\\s*${n}\\s*(?::[^=]+)?=(?!=)`).test(line) && !/,\s*$/.test(line))
     );
   }
