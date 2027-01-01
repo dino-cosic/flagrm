@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { findFeatureManagementKeys } from "../src/core/discover.js";
-import { computeLexicalMask, LEX_CODE, LEX_COMMENT, LEX_STRING } from "../src/core/scan.js";
+import { discoverInText, findFeatureManagementKeys } from "../src/core/discover.js";
+import {
+  type CommentSyntax,
+  commentSyntax,
+  computeLexicalMask,
+  LEX_CODE,
+  LEX_COMMENT,
+  LEX_STRING,
+} from "../src/core/scan.js";
 
 /** The class of the character at the first occurrence of `marker` in `text`. */
 const classAt = (text: string, marker: string, syntax: "slash" | "hash" = "slash") =>
@@ -51,5 +58,30 @@ describe("findFeatureManagementKeys", () => {
     ].join("\n");
     expect(findFeatureManagementKeys(text).map((k) => k.key)).toEqual(["NewCheckout", "Beta"]);
     expect(text.slice(findFeatureManagementKeys(text)[0].index)).toMatch(/^"NewCheckout"/);
+  });
+});
+
+describe("computeLexicalMask by language", () => {
+  const at = (file: string, text: string, marker: string) =>
+    computeLexicalMask(text, commentSyntax(file) as CommentSyntax)[text.indexOf(marker)];
+
+  it("reads no escape in a Go raw string, and keeps those of its other strings", () => {
+    const raw = 'sep := `\\`\nok := isEnabled("new-checkout") // `note`';
+    expect(at("a.go", raw, "isEnabled")).toBe(LEX_CODE);
+    expect(at("a.go", raw, "note")).toBe(LEX_COMMENT);
+    expect(at("a.go", 's := "a\\" // b"', "// b")).toBe(LEX_STRING);
+    expect(at("a.go", "r := '\\'' // c", "c")).toBe(LEX_COMMENT);
+  });
+
+  it("keeps the escapes of a JavaScript template literal", () => {
+    expect(at("a.ts", "const s = `a\\` // b`;", "// b")).toBe(LEX_STRING);
+  });
+});
+
+describe("discoverInText after a Go raw string", () => {
+  it("still finds the evaluation", () => {
+    const text = 'sep := strings.Split(p, `\\`); on := client.IsEnabled("new-checkout")\n';
+    const found = discoverInText(text, "a.go", "app", { evalMethods: ["IsEnabled"], attributes: [] });
+    expect(found.map((c) => c.flag)).toEqual(["new-checkout"]);
   });
 });

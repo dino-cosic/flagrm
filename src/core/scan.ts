@@ -120,8 +120,8 @@ export function isTestPath(relativePath: string): boolean {
   );
 }
 
-/** How a language writes comments: `//` and `/* *\/`, or `#`. */
-export type CommentSyntax = "slash" | "hash";
+/** How a language writes comments: `//` and `/* *\/`, or `#`. `go` is `slash` with raw backtick strings. */
+export type CommentSyntax = "slash" | "hash" | "go";
 
 const SLASH_COMMENT_EXTENSIONS = new Set([
   ".cs",
@@ -180,6 +180,7 @@ function fileName(file: string): { ext: string; isEnv: boolean } {
 export function commentSyntax(file: string): CommentSyntax | undefined {
   const { ext, isEnv } = fileName(file);
   if (isEnv) return "hash";
+  if (ext === ".go") return "go";
   if (SLASH_COMMENT_EXTENSIONS.has(ext)) return "slash";
   if (HASH_COMMENT_EXTENSIONS.has(ext)) return "hash";
   return undefined;
@@ -212,12 +213,12 @@ export function computeLexicalMask(text: string, syntax: CommentSyntax): Uint8Ar
   while (i < text.length) {
     const c = text[i];
     const next = text[i + 1];
-    if ((syntax === "slash" && c === "/" && next === "/") || (syntax === "hash" && c === "#")) {
+    if ((syntax !== "hash" && c === "/" && next === "/") || (syntax === "hash" && c === "#")) {
       const end = text.indexOf("\n", i);
       const stop = end === -1 ? text.length : end;
       fill(i, stop, LEX_COMMENT);
       i = stop;
-    } else if (syntax === "slash" && c === "/" && next === "*") {
+    } else if (syntax !== "hash" && c === "/" && next === "*") {
       const end = text.indexOf("*/", i + 2);
       const stop = end === -1 ? text.length : end + 2;
       fill(i, stop, LEX_COMMENT);
@@ -228,7 +229,7 @@ export function computeLexicalMask(text: string, syntax: CommentSyntax): Uint8Ar
       fill(i, stop, LEX_STRING);
       i = stop;
     } else if (
-      syntax === "slash" &&
+      syntax !== "hash" &&
       (text.startsWith('@"', i) || text.startsWith('$@"', i) || text.startsWith('@$"', i))
     ) {
       const start = i;
@@ -239,7 +240,8 @@ export function computeLexicalMask(text: string, syntax: CommentSyntax): Uint8Ar
     } else if (c === '"' || c === "'" || c === "`") {
       mask[i++] = LEX_STRING;
       while (i < text.length && text[i] !== c && (c === "`" || text[i] !== "\n")) {
-        if (text[i] === "\\") mask[i++] = LEX_STRING;
+        // Go's backtick strings are raw: a backslash there is just a backslash.
+        if (text[i] === "\\" && !(c === "`" && syntax === "go")) mask[i++] = LEX_STRING;
         if (i < text.length) mask[i++] = LEX_STRING;
       }
       if (i < text.length && text[i] === c) mask[i++] = LEX_STRING;

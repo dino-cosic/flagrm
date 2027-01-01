@@ -13,6 +13,8 @@ contain breaking changes.
 - A passing test that prints `<error>`, `<failure>` or `<skipped>` (in CDATA,
   `<system-out>`, `<system-err>` or a comment) is no longer read as failed or
   skipped from JUnit results.
+- Go: a backslash at the end of a raw string (`` `\` ``) no longer hides the
+  code after it from `list`, `baseline` and `verify`.
 
 ## [1.5.0] - 2027-01-01
 

@@ -10,6 +10,7 @@
 import path from "node:path";
 import {
   type ClassifyContext,
+  commentSyntax,
   computeCodeMask,
   computeCommentMask,
   computeLexicalMask,
@@ -311,7 +312,10 @@ export function discoverInText(text: string, file: string, project: string, ctx:
   // `computeCodeMask` assumes `//`-style string/comment syntax; an HTML
   // attribute's double-quoted value isn't a "string literal" to skip over,
   // so templates get an unmasked (all-code) pass instead.
-  const mask = file.endsWith(".html") ? new Uint8Array(text.length).fill(1) : computeCodeMask(text);
+  // Go's raw strings differ from the other `//` languages.
+  const mask = file.endsWith(".html")
+    ? new Uint8Array(text.length).fill(1)
+    : computeCodeMask(text, commentSyntax(file) === "go" ? "go" : "slash");
 
   if (ctx.evalMethods.length) {
     const evalPattern = new RegExp(`\\b(?:${ctx.evalMethods.map(methodNamePattern).join("|")})\\s*\\(`, "g");
