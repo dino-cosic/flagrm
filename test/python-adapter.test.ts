@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { pythonCommands } from "../src/adapters/python/commands.js";
+import { pythonCommands, pythonEnvironment } from "../src/adapters/python/commands.js";
+import { pythonUnusedDiagnostics } from "../src/adapters/python/unused.js";
 import { ADAPTER_DEFAULTS } from "../src/core/adapter-defaults.js";
 import { loadConfig } from "../src/core/config.js";
 import { detectProjects } from "../src/core/detect.js";
@@ -451,5 +452,89 @@ describe("python build gaps", () => {
     expect(messages).toContain(
       "api: no type checker: a call to deleted code only fails if a test runs it. Configure mypy, pyright or ty, or set build",
     );
+  });
+});
+
+describe("the environment of a project below its workspace", () => {
+  const ROOT = '[tool.uv.workspace]\nmembers = [\n  "packages/*",\n]\nexclude = ["packages/old"]\n';
+  const OWN = '[project]\nname = "api"\n';
+  const prefix = (project: string, platform: NodeJS.Platform = "linux", stop = tmp) =>
+    pythonEnvironment(path.join(tmp, project), platform, stop).prefix.join(" ");
+
+  it("runs a uv workspace member through the root's lock file", () => {
+    write("pyproject.toml", ROOT);
+    write("uv.lock");
+    write("packages/api/pyproject.toml", OWN);
+    expect(prefix("packages/api")).toBe("uv run --frozen");
+  });
+
+  it.each(["tools/api", "packages/old"])("leaves the workspace's lock alone for %s, not a member", (project) => {
+    write("pyproject.toml", ROOT);
+    write("uv.lock");
+    write(".venv/bin/python");
+    write(`${project}/pyproject.toml`, OWN);
+    expect(prefix(project)).toBe("python3 -m");
+  });
+
+  it.each(["uv.lock", "poetry.lock", "Pipfile.lock"])("leaves the %s of another project above alone", (lock) => {
+    write("pyproject.toml", '[project]\nname = "other"\n');
+    write(lock);
+    write("services/api/pyproject.toml", OWN);
+    expect(prefix("services/api")).toBe("python3 -m");
+  });
+
+  it.each([
+    ["uv.lock", "uv run --frozen"],
+    ["poetry.lock", "poetry run"],
+    ["Pipfile.lock", "pipenv run"],
+  ])("takes the %s above a folder that declares no project of its own", (lock, expected) => {
+    write("pyproject.toml", OWN);
+    write(lock);
+    write("services/api/requirements.txt", "flask\n");
+    expect(prefix("services/api")).toBe(expected);
+  });
+
+  it("uses the virtual environment above, by a path from the project", () => {
+    write(".venv/bin/python");
+    write(".venv/Scripts/python.exe");
+    write("services/api/pyproject.toml", OWN);
+    expect(prefix("services/api")).toBe("../../.venv/bin/python -m");
+    expect(prefix("services/api", "win32")).toBe("..\\..\\.venv\\Scripts\\python -m");
+  });
+
+  it("takes the nearest one", () => {
+    write("pyproject.toml", ROOT);
+    write("uv.lock");
+    write("packages/api/pyproject.toml", OWN);
+    write("packages/api/.venv/bin/python");
+    expect(prefix("packages/api")).toBe(".venv/bin/python -m");
+  });
+
+  it("looks nowhere above the config's folder, nor above a project outside it", () => {
+    write("uv.lock");
+    write("repo/services/api/requirements.txt");
+    write("elsewhere/requirements.txt");
+    expect(prefix("repo/services/api", "linux", path.join(tmp, "repo"))).toBe("python3 -m");
+    expect(prefix("elsewhere", "linux", path.join(tmp, "repo"))).toBe("python3 -m");
+  });
+
+  it("gives the default commands and Ruff the workspace's environment", () => {
+    write("pyproject.toml", ROOT);
+    write("uv.lock");
+    write("packages/api/pyproject.toml", `${OWN}dependencies = ["pytest"]\n`);
+    write("packages/api/a.py", "x = 1\n");
+    const ctx = projectContext("python", path.join(tmp, "packages", "api"), { name: "api" }, { root: tmp });
+    expect(python.defaultCommands?.(ctx)?.test).toContain("uv run --frozen pytest");
+    const calls: string[][] = [];
+    pythonUnusedDiagnostics(
+      ctx,
+      { changedFiles: [path.join(ctx.root, "a.py")], baselineText: () => undefined },
+      (args) => {
+        calls.push(args);
+        return "[]";
+      },
+    );
+    expect(calls[0].slice(0, 4)).toEqual(["uv", "run", "--no-sync", "ruff"]);
+    expect(configTemplate(detectProjects(tmp), undefined, tmp)).toContain("# test: uv run --frozen pytest");
   });
 });

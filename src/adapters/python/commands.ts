@@ -8,7 +8,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import picomatch from "picomatch";
 import { globSync } from "tinyglobby";
+import { relativePath } from "../../core/util.js";
 
 const read = (root: string, file: string): string | undefined => {
   try {
@@ -26,17 +28,67 @@ export interface PythonEnvironment {
   prefix: string[];
 }
 
-export function pythonEnvironment(root: string, platform: NodeJS.Platform): PythonEnvironment {
-  if (has(root, "uv.lock")) return { kind: "uv", prefix: ["uv", "run", "--frozen"] };
-  if (has(root, "poetry.lock")) return { kind: "poetry", prefix: ["poetry", "run"] };
-  if (has(root, "Pipfile.lock")) return { kind: "pipenv", prefix: ["pipenv", "run"] };
+export function pythonEnvironment(root: string, platform: NodeJS.Platform, stop = root): PythonEnvironment {
   const windows = platform === "win32";
-  for (const dir of [".venv", "venv"]) {
-    if (!has(root, `${dir}/${windows ? "Scripts/python.exe" : "bin/python"}`)) continue;
-    // `cmd.exe` only finds a program written with backslashes.
-    return { kind: "venv", prefix: [windows ? `${dir}\\Scripts\\python` : `${dir}/bin/python`, "-m"] };
+  // The nearest lock file or virtual environment, up to `stop`: a uv workspace keeps both at its root.
+  for (const dir of [root, ...above(root, stop)]) {
+    if (dir !== root && anotherProject(dir, root)) continue;
+    if (has(dir, "uv.lock")) return { kind: "uv", prefix: ["uv", "run", "--frozen"] };
+    if (has(dir, "poetry.lock")) return { kind: "poetry", prefix: ["poetry", "run"] };
+    if (has(dir, "Pipfile.lock")) return { kind: "pipenv", prefix: ["pipenv", "run"] };
+    const up = path.relative(root, dir).split(path.sep);
+    for (const venv of [".venv", "venv"]) {
+      if (!has(dir, `${venv}/${windows ? "Scripts/python.exe" : "bin/python"}`)) continue;
+      // `cmd.exe` only finds a program written with backslashes.
+      const program = [...up, venv, ...(windows ? ["Scripts", "python"] : ["bin", "python"])].filter(Boolean);
+      return { kind: "venv", prefix: [program.join(windows ? "\\" : "/"), "-m"] };
+    }
   }
   return { kind: "system", prefix: [windows ? "python" : "python3", "-m"] };
+}
+
+/** The folders above `root` up to `stop`, nearest first; none when `root` isn't below `stop`. */
+function above(root: string, stop: string): string[] {
+  const rel = path.relative(stop, root);
+  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return [];
+  const out: string[] = [];
+  for (let dir = path.dirname(root); ; dir = path.dirname(dir)) {
+    out.push(dir);
+    if (!path.relative(stop, dir)) return out;
+  }
+}
+
+/** Whether a manifest in `dir` makes it a project of its own, not part of the one above. */
+const definesProject = (dir: string) =>
+  ["pyproject.toml", "setup.py", "setup.cfg", "Pipfile"].some(
+    (file) => has(dir, file) && declaresPythonProject(dir, file),
+  );
+
+/**
+ * Whether the locks and virtual environment in `dir` are another project's, not
+ * `root`'s below it: both are projects of their own and `dir` isn't the uv
+ * workspace that `root` is a member of.
+ */
+function anotherProject(dir: string, root: string): boolean {
+  if (!definesProject(root) || uvMember(dir, relativePath(dir, root))) return false;
+  return definesProject(dir) || ["uv.lock", "poetry.lock", "Pipfile.lock"].some((lock) => has(dir, lock));
+}
+
+/** Whether `[tool.uv.workspace]` of `dir` has `member` (relative to it) among its members. */
+function uvMember(dir: string, member: string): boolean {
+  const text = read(dir, "pyproject.toml");
+  if (text === undefined) return false;
+  const all = sections(text);
+  const workspace = `${all.get("tool.uv.workspace") ?? ""}${all.get("tool.uv") ?? ""}`;
+  const globs = (key: string) => {
+    const list = new RegExp(`(?<![\\w-])${key}\\s*=\\s*\\[([^\\]]*)\\]`).exec(workspace)?.[1] ?? "";
+    return [...list.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => (m[1] ?? m[2]).replace(/^\.\/|\/+$/g, ""));
+  };
+  const matches = (key: string) => {
+    const patterns = globs(key);
+    return patterns.length > 0 && picomatch(patterns)(member);
+  };
+  return matches("members") && !matches("exclude");
 }
 
 /** The lines of every section of a TOML or ini file, by header. */
@@ -123,9 +175,16 @@ function usesPytest(root: string): boolean {
   return globSync("**/conftest.py", options).length > 0;
 }
 
-/** The type check and test commands of the project in `root`; the test command without its results option. */
-export function pythonCommands(root: string, platform: NodeJS.Platform): { build?: string; test?: string } {
-  const { prefix } = pythonEnvironment(root, platform);
+/**
+ * The type check and test commands of the project in `root`; the test command
+ * without its results option. Its environment is looked for up to `stop`.
+ */
+export function pythonCommands(
+  root: string,
+  platform: NodeJS.Platform,
+  stop = root,
+): { build?: string; test?: string } {
+  const { prefix } = pythonEnvironment(root, platform, stop);
   const command = (tool: string[]) => [...prefix, ...tool].join(" ");
   const checker = typeChecker(root);
   return {

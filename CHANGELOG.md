@@ -17,6 +17,9 @@ contain breaking changes.
   code after it from `list`, `baseline` and `verify`.
 - Python and Java: an escaped `\"""` no longer ends a triple-quoted string or
   a text block, which read the text after it as code and the code as text.
+- Python: a project below a uv workspace or a shared `.venv` runs its commands
+  and Ruff through the `uv.lock`, lock file or `.venv` above it, instead of the
+  system Python.
 
 ## [1.5.0] - 2027-01-01
 

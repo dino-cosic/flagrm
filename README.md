@@ -522,6 +522,10 @@ When `init` writes a root project beside its services, give the root its own
 - **Commands** run through the project's environment: `uv run --frozen`,
   `poetry run`, `pipenv run`, the `.venv` or `venv` Python, else `python3 -m`
   (`python -m` on Windows).
+  The lock file or `.venv` is looked for in the project's folder, then in the
+  folders above up to the config's, and the nearest wins. One that belongs to
+  another project above is left alone, unless the project is a member of its uv
+  workspace.
 - **`build`** is the type checker the project configures: `mypy`, `pyright` or
   `ty check`. **`test`** is pytest, with results compared by test name.
 - **Unused imports and variables** in changed files come from the project's own
