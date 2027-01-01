@@ -21,6 +21,11 @@ contain breaking changes.
   unused imports and variables from the project's Ruff, flags from calls and
   flags classes, and value flow through variables, wrappers and properties.
 
+### Fixed
+
+- `init` no longer says that it found no Angular or .NET project when it found
+  none of any supported stack.
+
 ## [1.3.0] - 2027-01-01
 
 ### Added
