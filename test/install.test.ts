@@ -198,7 +198,7 @@ describe("flagrm.config.yaml from detected projects", () => {
 
   it("writes the example projects when it finds none", () => {
     const step = initProject(tmp).find((s) => s.path === "flagrm.config.yaml");
-    expect(step?.note).toContain("no Angular or .NET project found");
+    expect(step?.note).toContain("no supported project found");
     expect(read("flagrm.config.yaml")).toContain("path: ./frontend");
     expect(read("flagrm.config.yaml")).toContain("path: ./backend");
   });

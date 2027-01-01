@@ -163,3 +163,88 @@ describe("orphanFindings", () => {
     expect(orphanFindings(noGit)).toEqual([]);
   });
 });
+
+describe("orphanFindings in Python", () => {
+  function python(): VerifyContext {
+    const ctx = projectContext("generic", tmp, { globs: ["**/*.py", "**/*.html"] });
+    return { ...context(), projects: [{ adapter: getAdapter("generic"), ctx }] };
+  }
+  const found = () =>
+    orphanFindings(python()).map((f) => `${path.basename(f.file ?? "")}:${f.line} ${f.message.split(" is now")[0]}`);
+  const commit = () => {
+    git("add", "-A");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "python");
+    sha = headSha(tmp) as string;
+  };
+
+  it("reports functions, coroutines, classes and module variables left without references", () => {
+    write(
+      "shop/legacy.py",
+      [
+        "LEGACY_LIMIT = 3",
+        "legacy_rate: float = 1.5",
+        "",
+        "def place_order_legacy(cart):",
+        "    return cart",
+        "",
+        "async def refund_legacy(cart):",
+        "    return cart",
+        "",
+        "class LegacyPricer:",
+        "    pass",
+        "",
+        "def pick_legacy[T](cart: T) -> T:",
+        "    return cart",
+        "",
+      ].join("\n"),
+    );
+    write(
+      "shop/use.py",
+      "from shop.legacy import *\nprint(LEGACY_LIMIT, legacy_rate, place_order_legacy, refund_legacy, LegacyPricer, pick_legacy)\n",
+    );
+    commit();
+    write("shop/use.py", "from shop.legacy import *\n");
+    expect(found()).toEqual([
+      "legacy.py:1 LEGACY_LIMIT",
+      "legacy.py:10 LegacyPricer",
+      "legacy.py:2 legacy_rate",
+      "legacy.py:13 pick_legacy",
+      "legacy.py:4 place_order_legacy",
+      "legacy.py:7 refund_legacy",
+    ]);
+  });
+
+  it("leaves decorated declarations alone, since a framework may call them", () => {
+    write(
+      "shop/routes.py",
+      [
+        '@app.get("/cart")',
+        "def legacy_cart():",
+        "    return 1",
+        "",
+        "@dataclass(",
+        "    frozen=True,",
+        ")",
+        "# the old shape",
+        "class LegacyShape:",
+        "    pass",
+        "",
+      ].join("\n"),
+    );
+    write("shop/use.py", "print(legacy_cart, LegacyShape)\n");
+    commit();
+    write("shop/use.py", "");
+    expect(found()).toEqual([]);
+  });
+
+  it("doesn't take a keyword, a keyword argument, a dunder or a test name for a declaration", () => {
+    write("shop/a.py", "def __post_init__(self):\n    return None\n\ncall(\n    legacy_mode=True,\n)\n");
+    write("shop/b.py", "def __post_init__(self):\n    pass\n\nlegacy_mode\n");
+    write("tests/test_a.py", "def test_price():\n    assert True\n");
+    write("tests/test_b.py", "def test_price():\n    assert False\n");
+    commit();
+    write("shop/b.py", "");
+    fs.rmSync(path.join(tmp, "tests/test_b.py"));
+    expect(found()).toEqual([]);
+  });
+});

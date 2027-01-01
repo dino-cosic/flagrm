@@ -10,14 +10,14 @@
 import path from "node:path";
 import { workspaceText } from "../file-text.js";
 import { fileAt } from "../git.js";
-import { computeLexicalMask, isTestPath, LEX_STRING } from "../scan.js";
+import { type CommentSyntax, commentSyntax, computeLexicalMask, isTestPath, LEX_STRING } from "../scan.js";
 import { SourceText } from "../source-text.js";
 import { toLf } from "../text-utils.js";
 import type { CheckFinding } from "../types.js";
 import type { VerifyContext } from "./context.js";
 
-/** Extensions whose string literals are read: the `//`-comment languages flagrm's adapters cover. */
-const CODE_FILE = /\.(cs|ts|tsx|mts|cts|js|jsx|mjs|cjs|go|java|kt)$/;
+/** Extensions whose string literals are read: the languages flagrm's adapters cover. */
+const CODE_FILE = /\.(cs|ts|tsx|mts|cts|js|jsx|mjs|cjs|go|java|kt|py)$/;
 
 /** At most this many findings: the first ones show the pattern. */
 const MAX = 20;
@@ -29,8 +29,8 @@ interface Literal {
 }
 
 /** String literals worth looking for in tests: text (a space or 8+ characters, mostly letters), not interpolated. */
-export function stringLiterals(text: string): Literal[] {
-  const mask = computeLexicalMask(text, "slash");
+export function stringLiterals(text: string, syntax: CommentSyntax = "slash"): Literal[] {
+  const mask = computeLexicalMask(text, syntax);
   const source = new SourceText("", text);
   const out: Literal[] = [];
   let i = 0;
@@ -45,7 +45,10 @@ export function stringLiterals(text: string): Literal[] {
     const m = /^([$@]*)(["'`]{1,3})([\s\S]*?)\2$/.exec(raw);
     if (!m) continue;
     // The lexer leaves a lone `$` (C# `$"..."`) outside the string.
-    const interpolated = m[1].includes("$") || text[start - 1] === "$" || m[2] === "`";
+    // Python's `f` prefix stays outside the string too.
+    const formatted =
+      syntax === "hash" && /(?<!\w)(?:[rR]?[fF]|[fF][rR])$/.test(text.slice(Math.max(0, start - 3), start));
+    const interpolated = formatted || m[1].includes("$") || text[start - 1] === "$" || m[2] === "`";
     const value = m[3];
     if (interpolated && /\{|\$\{/.test(value)) continue;
     if (!isText(value)) continue;
@@ -81,8 +84,9 @@ function deletedTexts(v: VerifyContext, codeNow: string[], skip: Set<string>): D
     const before = fileAt(v.root, sha, rel);
     if (before === undefined) continue;
     const now = read(path.join(v.root, rel)) ?? "";
-    const remaining = new Set(stringLiterals(now).map((l) => l.value));
-    const literals = stringLiterals(toLf(before));
+    const syntax = commentSyntax(rel);
+    const remaining = new Set(stringLiterals(now, syntax).map((l) => l.value));
+    const literals = stringLiterals(toLf(before), syntax);
     for (const l of literals) {
       if (remaining.has(l.value) || skip.has(l.value) || out.has(l.value)) continue;
       const counterparts = literals
@@ -99,9 +103,9 @@ function testName(text: string, index: number): string | undefined {
   const before = text.slice(0, index);
   let name: string | undefined;
   for (const m of before.matchAll(
-    /\b(?:it|test)\s*\(\s*(['"`])((?:(?!\1).)*)\1|\b(?:public|internal)\s+(?:async\s+)?(?:Task|void)\s+(\w+)\s*\(|\bfunc\s+(Test\w+)\s*\(/g,
+    /\b(?:it|test)\s*\(\s*(['"`])((?:(?!\1).)*)\1|\b(?:public|internal)\s+(?:async\s+)?(?:Task|void)\s+(\w+)\s*\(|\bfunc\s+(Test\w+)\s*\(|\bdef\s+(test\w*)\s*[([]/g,
   )) {
-    name = m[2] ?? m[3] ?? m[4];
+    name = m[2] ?? m[3] ?? m[4] ?? m[5];
   }
   return name;
 }

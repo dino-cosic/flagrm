@@ -222,6 +222,13 @@ describe("lexicalFlow wrappers", () => {
     expect(names({ "a.fake": wrapper }, property)).toEqual(["property useNewCheckout new-checkout"]);
   });
 
+  it("strips what names an argument through the language's `argument` hook", () => {
+    const named: FlowLanguage = { ...fake, argument: (argument) => argument.replace(/^\w+:\s*/, "") };
+    const code = { "a.fake": 'let a = flags.isOn(key: "new-checkout");' };
+    expect(names(code, named)).toEqual(["local a new-checkout"]);
+    expect(names(code)).toEqual([]);
+  });
+
   it("matches a configured method name literally", () => {
     const method = "GetValue<bool>";
     expect(names({ "a.fake": 'let a = GetValue<bool>("new-checkout");' }, fake, [method])).toEqual([

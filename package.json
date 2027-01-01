@@ -54,6 +54,7 @@
     "golang",
     "java",
     "spring",
+    "python",
     "cli"
   ],
   "dependencies": {

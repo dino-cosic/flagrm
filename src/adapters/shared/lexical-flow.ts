@@ -48,6 +48,8 @@ export interface FlowLanguage {
    * evaluation. `kind` for one that is read without a call.
    */
   wrapper(file: FlowFile, start: number, end: number): { name: string; line: number; kind?: "property" } | undefined;
+  /** An argument's value without what names it, such as a keyword argument's `key=`. */
+  argument?(argument: string): string;
 }
 
 interface Source extends FlowFile {
@@ -155,6 +157,9 @@ function flagMatcher(flags: FlagRef[]): FlagMatcher {
 /** A name before `(`: a call of it, or its declaration. */
 const CALLED = /(?<![\w$])([\p{ID_Continue}$]+)\s*\(/gu;
 
+/** A generic declaration's name (Python's `def on[T](`), which no `(` follows. */
+const GENERIC_DEF = /(?<![\w$.])def\s+([\p{ID_Continue}]+)\s*\[/gu;
+
 /** A file's {@link CALLED} matches by name, so that following many wrappers doesn't read it once for each. */
 function byName(f: Source): Map<string, RegExpExecArray[]> {
   const out = new Map<string, RegExpExecArray[]>();
@@ -179,7 +184,8 @@ function follow(
     if (close === -1) continue;
     const callStart = receiverStart(f, m.index);
     const receiver = (max: number) => receiverText(f, callStart, m.index, max);
-    const flag = evaluator.flagOf(argumentsOf(f, open, close), receiver);
+    const args = argumentsOf(f, open, close);
+    const flag = evaluator.flagOf(language.argument ? args.map(language.argument) : args, receiver);
     if (!flag) continue;
     const value = wholeValue(f, callStart, close + 1);
     if (!value) continue;
@@ -366,6 +372,9 @@ function declarations(files: Source[]): Map<string, number> {
       if (word ? NOT_A_DECLARATION.has(word) : !/[)\]>*]$/.test(before)) continue;
       const close = f.pairs[m.index + m[0].length - 1];
       if (close !== -1 && hasBody(f, close + 1)) count.set(m[1], (count.get(m[1]) ?? 0) + 1);
+    }
+    for (const m of f.text.matchAll(GENERIC_DEF)) {
+      if (f.code[m.index]) count.set(m[1], (count.get(m[1]) ?? 0) + 1);
     }
   }
   return count;

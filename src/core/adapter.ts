@@ -128,6 +128,8 @@ export interface UnusedDiagnosticsResult {
   diagnostics: UnusedDiagnostic[];
   /** Whether baseline diagnostics were available to subtract. */
   compared: boolean;
+  /** Why some changed files weren't looked at, when the others were: the check then can't pass. */
+  unchecked?: string;
 }
 
 /**

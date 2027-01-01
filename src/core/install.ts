@@ -137,7 +137,7 @@ export function writeConfigTemplate(cwd: string, tools?: readonly ToolId[]): Ste
   fs.writeFileSync(file, configTemplate(projects, tools, cwd), "utf8");
   const note = projects.length
     ? `detected ${projects.map((p) => `${p.adapter} (${p.marker})`).join(", ")}`
-    : "no Angular or .NET project found: edit the example projects";
+    : "no supported project found: edit the example projects";
   return { path: relativePath(cwd, file), status: "created", note };
 }
 

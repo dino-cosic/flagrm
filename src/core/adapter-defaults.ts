@@ -51,6 +51,20 @@ export const ADAPTER_DEFAULTS: Record<AdapterId, { methods: string[]; attributes
     methods: ["isEnabled", "isFeatureEnabled", "boolVariation", "getBooleanValue", "isActive", "isOn"],
     attributes: ["ConditionalOnProperty", "ConditionalOnBooleanProperty"],
   },
+  python: {
+    methods: [
+      "is_enabled",
+      "is_feature_enabled",
+      "feature_enabled",
+      "variation",
+      "bool_variation",
+      "get_boolean_value",
+      "flag_is_active",
+      "switch_is_active",
+      "is_on",
+    ],
+    attributes: [],
+  },
   generic: {
     methods: [...new Set([...DEFAULT_FRONTEND_METHODS, ...DEFAULT_BACKEND_METHODS])],
     attributes: DEFAULT_BACKEND_ATTRIBUTES,

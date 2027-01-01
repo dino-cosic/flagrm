@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 says what a minor release won't break. Before 1.0, a minor version could
 contain breaking changes.
 
+## Unreleased
+
+### Added
+
+- A `python` adapter. `init` detects Python projects, which get the project's
+  own mypy, pyright or ty as `build`, pytest with results compared by name,
+  unused imports and variables from the project's Ruff, flags from calls and
+  flags classes, and value flow through variables, wrappers and properties.
+
+### Fixed
+
+- With nested projects, `dead-code` reports an unused import or variable once,
+  under the inner project, not once for each project that holds the file.
+- `init` no longer says that it found no Angular or .NET project when it found
+  none of any supported stack.
+
 ## [1.4.0] - 2027-01-01
 
 ### Added

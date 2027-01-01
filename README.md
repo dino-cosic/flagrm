@@ -29,8 +29,8 @@ deterministic definition of "done":
   agent from finishing until `verify` passes for the exact files on disk.
 
 Angular, .NET, React and Node projects work out of the box, and so do [Go](#go)
-modules and [Java](#java-and-spring) (Maven, Gradle, Spring) projects. Any other
-stack works through the generic adapter.
+modules, [Java](#java-and-spring) (Maven, Gradle, Spring) projects and
+[Python](#python) projects. Any other stack works through the generic adapter.
 
 > **Status:** flagrm follows semantic versioning from 1.0. See
 > [Versioning](#versioning) for what a minor release won't break.
@@ -91,7 +91,7 @@ only when you ask. The overview looks like this (abridged):
 - An AI coding agent that reads skills: Claude Code, GitHub Copilot or Codex
   (the Stop hook is Claude Code only)
 
-No `package.json` (a pure .NET or Go repository)? Install globally with
+No `package.json` (a pure .NET, Go, Java or Python repository)? Install globally with
 `npm install -g flagrm`, or run `npx flagrm`. The Stop hook runs
 `npx --no-install flagrm hook stop`, so it needs a local or a global install.
 
@@ -116,8 +116,8 @@ flowchart LR
 1. **`flagrm init`** asks which AI coding tools to set up (Claude Code,
    GitHub Copilot, Codex), with the ones the repository already uses
    pre-selected. It writes `flagrm.config.yaml` for the Angular, .NET,
-   React, Node and Java projects and Go modules it finds, adds `.flagrm/` to
-   `.gitignore`, and installs each tool's files:
+   React, Node, Java and Python projects and Go modules it finds, adds
+   `.flagrm/` to `.gitignore`, and installs each tool's files:
 
    | Tool | Files |
    |---|---|
@@ -498,6 +498,51 @@ Known limits:
 
 A project that already uses `generic` can switch by changing `adapter`. Do that
 between removals: the two name tests differently.
+
+### Python
+
+`init` writes a `python` project for the topmost `pyproject.toml`, `setup.py`,
+`setup.cfg` or `requirements.txt` with Python code beside it, in `src/` or in a
+package below. A `Pipfile` or `manage.py` counts the same in a folder without one
+of these.
+
+Code in another folder one level down (`app/main.py`) counts too when the file
+declares a project (`[project]`, `[build-system]`, `[dependency-groups]`, Poetry
+or PDM, `[metadata]` or `[options]`, a requirement, or a `Pipfile`), not only
+tool settings. Tests and folders such as `docs`, `examples`, `scripts`, `tools`,
+`notebooks`, `migrations` or `venv` don't count, nor does a folder that is a
+project of its own. A project found this way, or by its `Pipfile` or
+`manage.py`, doesn't take in a project below it that has one of the first four
+files with code beside it: that one stays beside it, unless it is in one of the
+folders just named.
+
+When `init` writes a root project beside its services, give the root its own
+`build` and `test`, or `false`, if its commands shouldn't cover the services.
+
+- **Commands** run through the project's environment: `uv run --frozen`,
+  `poetry run`, `pipenv run`, the `.venv` or `venv` Python, else `python3 -m`
+  (`python -m` on Windows).
+- **`build`** is the type checker the project configures: `mypy`, `pyright` or
+  `ty check`. **`test`** is pytest, with results compared by test name.
+- **Unused imports and variables** in changed files come from the project's own
+  Ruff. flagrm doesn't install it, and `dead-code` is `skipped` without it.
+- **Flags** are read from evaluation calls (`is_enabled`, `variation`,
+  `flag_is_active`, ...), positional or keyword, and from string members of a
+  class named like `Flags`, `Features` or `Toggles`.
+
+If the type checker already fails, set `build: false` and put it under `lint`,
+which only fails on new error lines.
+
+Known limits:
+
+- Without a type checker there is no build check: a call to deleted code only
+  fails if a test runs it. mypy also skips functions without annotations unless
+  `check_untyped_defs` or `strict` is set, and `doctor` says so.
+- A flag passed on as a parameter is not followed, nor is one read more than
+  500 characters into its statement.
+- Django's own test runner needs a `test` command of your own.
+- `init` doesn't find code that is only two folders down, in `scripts/`, `tools/`
+  or a test folder such as `ab_tests/`: add such a project by hand.
 
 ### LaunchDarkly
 

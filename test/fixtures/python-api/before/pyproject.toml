@@ -1,0 +1,10 @@
+[project]
+name = "shop"
+version = "0.1.0"
+requires-python = ">=3.11"
+
+[tool.mypy]
+check_untyped_defs = true
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
