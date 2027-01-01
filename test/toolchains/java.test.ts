@@ -5,7 +5,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import type { VerifyReport } from "../../src/core/types.js";
 import { type Removal, removal } from "../support/removal.js";
 import { withToolchain } from "../support/toolchain.js";
@@ -74,16 +74,7 @@ async function expectFailure(run: Removal) {
   expect(report.tests[0].newFailures.join(), explain(report)).toContain("usesTheNewCheckout");
 }
 
-/**
- * The test matrix's runners have Java, Maven and Gradle too, with Java 17 as the
- * default: in CI only the `toolchains` job, which sets up Java 21, runs these.
- */
-function withJava(programs: string[], name: string, suite: () => void): void {
-  if (process.env.CI && process.env.FLAGRM_REQUIRE_TOOLCHAINS !== "1") describe.skip(name, suite);
-  else withToolchain(programs, name, suite);
-}
-
-withJava(["java", "mvn"], "a Spring removal with Maven", () => {
+withToolchain(["java", "mvn"], "a Spring removal with Maven", () => {
   it(
     "passes with the OFF tests and the dropped row deleted, and fails on a failed test",
     async () => {
@@ -96,7 +87,7 @@ withJava(["java", "mvn"], "a Spring removal with Maven", () => {
   );
 });
 
-withJava(["java", "gradle"], "a Spring removal with Gradle", () => {
+withToolchain(["java", "gradle"], "a Spring removal with Gradle", () => {
   it(
     "reads results on every run, and fails on a failed test",
     async () => {
