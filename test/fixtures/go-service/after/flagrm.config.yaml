@@ -1,0 +1,5 @@
+# flagrm configuration for the go-service fixture. Paths are relative to this file.
+projects:
+  - name: shop
+    adapter: go
+    path: .

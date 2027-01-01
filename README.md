@@ -28,8 +28,8 @@ deterministic definition of "done":
 - **The agent doesn't stop early.** In Claude Code, a Stop hook keeps the
   agent from finishing until `verify` passes for the exact files on disk.
 
-Angular and .NET projects work out of the box. Any other stack works through the
-generic adapter.
+Angular and .NET projects work out of the box, and so do [Go](#go) modules. Any
+other stack works through the generic adapter.
 
 > **Status:** flagrm follows semantic versioning from 1.0. See
 > [Versioning](#versioning) for what a minor release won't break.
@@ -115,8 +115,8 @@ flowchart LR
 1. **`flagrm init`** asks which AI coding tools to set up (Claude Code,
    GitHub Copilot, Codex), with the ones the repository already uses
    pre-selected. It writes `flagrm.config.yaml` for the Angular and .NET
-   projects it finds, adds `.flagrm/` to `.gitignore`, and installs each
-   tool's files:
+   projects and Go modules it finds, adds `.flagrm/` to `.gitignore`, and
+   installs each tool's files:
 
    | Tool | Files |
    |---|---|
@@ -363,6 +363,36 @@ setup files don't count as part of a removal, so generated output such as
 `graphify-out/` that changes during a session doesn't invalidate a passing
 verify or block the Stop hook. `--exclude` on the command line doesn't reach
 the Stop hook.
+
+### Go
+
+`init` writes one `go` project per `go.mod` (`vendor/` and `testdata/`
+excluded). The defaults are `go build ./...` and `go test -json ./...`. Keep
+`-json` in a `test` command of your own: its events name every test, so
+`verify` compares tests and subtests without `testResults`, and a package that
+doesn't compile or panics is a failure under its own name. Unused imports and
+variables are read from the build log.
+
+A module on the `generic` adapter can switch by setting `adapter: go`. Do it
+between removals: a baseline taken with the other adapter names its tests
+differently.
+
+Known limits:
+
+- A flag passed on as a parameter is not followed.
+- The compiler accepts an unused unexported function, so it is only an orphan
+  warning.
+- Files behind a build tag that isn't set are searched for leftovers but not
+  compiled. `go build` doesn't compile test files either, so an unused import
+  there shows up as a test failure.
+- A package that already failed at the baseline hides a new reason for failing
+  it; it stays a warning.
+- A failure of a whole package (a panic after its tests, `TestMain`) is not
+  told apart when the package already had a known failure.
+- Other languages inside the module (`static/app.js`, `.ini`, `.properties`)
+  are not scanned by default: add them with the top-level `include`
+  (`include: ["static/**/*.js", "**/*.{ini,properties}"]`, relative to each
+  project's path) or give them their own project.
 
 ### LaunchDarkly
 

@@ -27,7 +27,7 @@ import {
 import { relativePath } from "../util.js";
 import { checkResult, configFindings, plural, skippedResult, type VerifyContext } from "./context.js";
 import { classifyRemovedTests, declaredTestDiff } from "./removed-tests.js";
-import { diffTestNames, hasTestNames, shortTestNames, splitFailures } from "./test-results.js";
+import { diffTestNames, hasTestNames, recoveredSuites, shortTestNames, splitFailures } from "./test-results.js";
 
 function failedRunFindings(run: CheckRun): CheckFinding[] {
   const findings: CheckFinding[] = [
@@ -203,7 +203,10 @@ export function compareTests(v: VerifyContext): TestComparison[] {
       testConfigChanged: v.originalConfigChanges.some((c) => c.check === "tests" && c.project === run.project),
     };
     if (hasTestNames(before) && hasTestNames(after)) {
-      const { removed, added } = diffTestNames(before.names, after.names);
+      const diff = diffTestNames(before.names, after.names);
+      const { added } = diff;
+      const recovered = recoveredSuites(before, after);
+      const removed = diff.removed.filter((name) => !recovered.has(name));
       Object.assign(comparison, { removed, added });
       Object.assign(comparison, classifyRemovedTests(removed, added, after.names, removedCtx));
     } else {

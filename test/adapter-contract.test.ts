@@ -59,12 +59,12 @@ describe("detection markers", () => {
 describe("the detect hook", () => {
   it("is asked in adapter order, with the projects found before", () => {
     write("web/angular.json", "{}");
-    write("svc/go.mod", "module x\n");
-    write("one/two/three/four/go.mod", "module y\n");
+    write("svc/tool.marker", "module x\n");
+    write("one/two/three/four/tool.marker", "module y\n");
     let seen: DetectInput | undefined;
     generic.detect = (input) => {
       seen = { ...input, claimed: [...input.claimed] };
-      return input.find("**/go.mod").map((marker) => ({ path: path.posix.dirname(marker), marker }));
+      return input.find("**/tool.marker").map((marker) => ({ path: path.posix.dirname(marker), marker }));
     };
     const found = detectProjects(tmp);
     expect(found.map((p) => [p.name, p.adapter, p.path])).toEqual([

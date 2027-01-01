@@ -3,8 +3,10 @@
  * the failing tests' names and the summary counts the common runners print
  * (Karma, Jest, Vitest, `dotnet test`; Go and pytest failures without
  * counts). Passing tests aren't in these logs, so only failing ones are named.
+ * `go test -json` is the exception: its events name every test.
  */
 
+import { goEvent, isBrokenEvent } from "../go-test-json.js";
 import type { TestRunResults } from "../types.js";
 import { JUNIT_SEPARATOR } from "./test-results.js";
 
@@ -103,6 +105,95 @@ const add = (a: Counts, b: Counts): Counts => ({
 });
 
 export function parseTestLog(text: string): TestRunResults | undefined {
+  return parseGoTestJson(text) ?? parseRunnerLog(text);
+}
+
+type Outcome = "passed" | "failed" | "skipped";
+
+/** A package or `-failfast` run that didn't compile, as printed outside the events before Go 1.24. */
+const GO_NOT_BUILT = /^FAIL\s+(\S+) \[(?:build|setup) failed\]$/;
+
+const GO_OUTCOMES: Record<string, Outcome> = { pass: "passed", bench: "passed", fail: "failed", skip: "skipped" };
+
+/**
+ * Every test of a `go test -json` log, named by package and test. A package
+ * that fails without a failing test (it doesn't compile, panics or fails in
+ * `TestMain`), or that never got a result, is a failed test named after it.
+ */
+export function parseGoTestJson(text: string): TestRunResults | undefined {
+  const tests: Array<{ pkg: string; test: string; outcome?: Outcome }> = [];
+  const failedPackages = new Set<string>();
+  /** Packages that started and have no result yet. */
+  const pending = new Set<string>();
+  const done = new Set<string>();
+  /** A package's tests since its last result, by name; the latest run of each. */
+  const running = new Map<string, Map<string, (typeof tests)[number]>>();
+  const other: string[] = [];
+  let events = false;
+
+  const finish = (pkg: string, outcome: Outcome | "cut off") => {
+    const own = [...(running.get(pkg)?.values() ?? [])];
+    // A test that never finished didn't pass; in a package that passed it is a benchmark.
+    if (outcome === "failed" || outcome === "cut off") for (const t of own) t.outcome ??= "failed";
+    if (outcome === "cut off" || (outcome === "failed" && !own.some((t) => t.outcome === "failed"))) {
+      failedPackages.add(pkg);
+    }
+    running.delete(pkg);
+    pending.delete(pkg);
+    done.add(pkg);
+  };
+
+  for (const line of text.split(/\r?\n/)) {
+    const event = goEvent(line);
+    if (!event) {
+      if (!isBrokenEvent(line)) other.push(line);
+      continue;
+    }
+    const { Package: pkg, Test: test, Action } = event;
+    if (!pkg) continue;
+    events = true;
+    if (Action === "start" || Action === "run" || !done.has(pkg)) pending.add(pkg);
+    const outcome = GO_OUTCOMES[Action];
+    if (!test) {
+      if (outcome) finish(pkg, outcome);
+      continue;
+    }
+    const own = running.get(pkg) ?? new Map();
+    running.set(pkg, own);
+    let record = own.get(test);
+    // `-count` runs a test again.
+    if (!record || Action === "run") {
+      record = { pkg, test };
+      tests.push(record);
+      own.set(test, record);
+    }
+    if (outcome) record.outcome = outcome;
+  }
+  if (!events) return undefined;
+
+  const notBuilt = other.map((line) => GO_NOT_BUILT.exec(line)?.[1]).filter((pkg) => pkg !== undefined);
+  for (const pkg of notBuilt) finish(pkg, "failed");
+  for (const pkg of [...pending]) finish(pkg, "cut off");
+
+  const results = [
+    ...tests.flatMap((t) => (t.outcome ? [{ name: `${t.pkg}${JUNIT_SEPARATOR}${t.test}`, outcome: t.outcome }] : [])),
+    ...[...failedPackages].map((name) => ({ name, outcome: "failed" as const })),
+  ];
+  const count = (outcome: Outcome) => results.filter((r) => r.outcome === outcome).length;
+  // Another command of the same log (`go test -json ./... && npm test`) is read as it would be alone.
+  const rest = parseRunnerLog(other.join("\n"));
+  return {
+    total: results.length + (rest?.total ?? 0),
+    passed: count("passed") + (rest?.passed ?? 0),
+    failed: count("failed") + (rest?.failed ?? 0),
+    skipped: count("skipped") + (rest?.skipped ?? 0),
+    names: [...results.map((r) => r.name), ...(rest?.names ?? [])],
+    failedNames: [...results.filter((r) => r.outcome === "failed").map((r) => r.name), ...(rest?.failedNames ?? [])],
+    files: [],
+  };
+}
+
+function parseRunnerLog(text: string): TestRunResults | undefined {
   const failed = new Set<string>();
   let counts: Counts | undefined;
   const browsers = new Map<string, Counts>();
