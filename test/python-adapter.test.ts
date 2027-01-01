@@ -108,6 +108,76 @@ describe("python detection", () => {
     expect(detected()).toEqual(["python services/api"]);
   });
 
+  it.each([
+    ["pyproject.toml", '[project]\nname = "shop"\n'],
+    ["pyproject.toml", '[tool.poetry]\nname = "shop"\n'],
+    ["pyproject.toml", '[tool.poetry.dependencies]\npython = "^3.12"\n'],
+    ["pyproject.toml", '[build-system]\nrequires = ["setuptools"]\n'],
+    ["setup.py", "from setuptools import setup\nsetup()\n"],
+    ["setup.cfg", "[metadata]\nname = shop\n"],
+    ["setup.cfg", "[options]\npackages = find_namespace:\n"],
+    ["requirements.txt", "# web\nfastapi==0.115\n"],
+  ])("takes %s with code one folder below, without __init__.py (%j)", (marker, text) => {
+    write(marker, text);
+    write("app/main.py");
+    expect(detected()).toEqual(["python ."]);
+  });
+
+  it.each([
+    ["pyproject.toml", "[tool.ruff]\nline-length = 100\n[tool.mypy]\n"],
+    ["pyproject.toml", "# [project]\n[tool.black]\n"],
+    ["setup.cfg", "[flake8]\nmax-line-length = 100\n"],
+    ["requirements.txt", "# nothing yet\n\n"],
+  ])("takes no folder below %s that declares no project (%j)", (marker, text) => {
+    write(marker, text);
+    write("app/main.py");
+    expect(detected()).toEqual([]);
+  });
+
+  it.each(
+    "test tests integration_tests doc docs example examples script scripts tool tools migration migrations alembic bin build ci env venv .venv"
+      .split(" ")
+      .map((folder) => [folder]),
+  )("takes no project from code in %s/ alone", (folder) => {
+    write("pyproject.toml", "[project]\n");
+    write(`${folder}/main.py`);
+    expect(detected()).toEqual([]);
+  });
+
+  it.each(["test_cart.py", "cart_test.py", "conftest.py"])("takes no project from a folder with only %s", (file) => {
+    write("pyproject.toml", "[project]\n");
+    write(`checks/${file}`);
+    expect(detected()).toEqual([]);
+  });
+
+  it("takes no project from code two folders below", () => {
+    write("pyproject.toml", "[project]\n");
+    write("services/api/main.py");
+    expect(detected()).toEqual([]);
+  });
+
+  it.each(["docs", "examples", "tests", "tools"])("leaves a manifest of its own in %s/ alone", (folder) => {
+    write(`${folder}/requirements.txt`, "sphinx\n");
+    write(`${folder}/_ext/links.py`);
+    expect(detected()).toEqual([]);
+  });
+
+  it("finds a flat app next to a React project", () => {
+    write("web/package.json", '{ "dependencies": { "react": "^19.0.0" } }');
+    write("web/tsconfig.json", "{}");
+    write("api/requirements.txt", "flask\n");
+    write("api/app/main.py");
+    expect(detected()).toEqual(["typescript web", "python api"]);
+  });
+
+  it("doesn't swallow a project found below a manifest whose own code is flat", () => {
+    write("pyproject.toml", "[project]\n");
+    write("shared/util.py");
+    write("services/api/pyproject.toml");
+    write("services/api/main.py");
+    expect(detected()).toEqual(["python services/api"]);
+  });
+
   it("keeps the topmost project and ignores vendored ones", () => {
     write("requirements.txt");
     write("app.py");

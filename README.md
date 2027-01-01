@@ -503,7 +503,12 @@ between removals: the two name tests differently.
 
 `init` writes a `python` project for the topmost `pyproject.toml`, `setup.py`,
 `setup.cfg` or `requirements.txt` with Python code beside it, in `src/` or in a
-package below.
+package below. Code in another folder one level down (`app/main.py`) counts too
+when the file declares a project (`[project]`, `[build-system]` or Poetry,
+`[metadata]` or `[options]`, or a requirement), not only tool settings. Tests
+and folders such as `docs`, `examples`, `scripts`, `tools`, `migrations` or
+`venv` don't count on that level, and no project is taken this way around one
+found below it.
 
 - **Commands** run through the project's environment: `uv run --frozen`,
   `poetry run`, `pipenv run`, the `.venv` or `venv` Python, else `python3 -m`

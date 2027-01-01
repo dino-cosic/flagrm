@@ -9,9 +9,9 @@ import type { Adapter, BuildGap, DetectInput, FoundProject, ProjectContext } fro
 import { ADAPTER_DEFAULTS } from "../../core/adapter-defaults.js";
 import type { DetectedProject } from "../../core/detect.js";
 import { topmost } from "../../core/detect-markers.js";
-import { SOURCE_IGNORE_GLOBS } from "../../core/scan.js";
+import { isTestPath, SOURCE_IGNORE_GLOBS } from "../../core/scan.js";
 import { relativePath } from "../../core/util.js";
-import { mypyChecksUntyped, pythonCommands } from "./commands.js";
+import { declaresPythonProject, mypyChecksUntyped, pythonCommands } from "./commands.js";
 import { discoverPythonFlags } from "./discover.js";
 import { pythonFlow } from "./flow.js";
 import { pythonUnusedDiagnostics } from "./unused.js";
@@ -38,12 +38,41 @@ function hasPythonCode(dir: string): boolean {
   return globSync(patterns, { cwd: dir, expandDirectories: false, ignore: IGNORE }).length > 0;
 }
 
-/** The topmost manifest of each tree that has code; one with only tool settings has none. */
+/** Folders whose code alone doesn't make a project of the manifest above them. */
+const NOT_AN_APP = new Set(
+  "test tests doc docs example examples script scripts tool tools migration migrations alembic bin build ci env venv".split(
+    " ",
+  ),
+);
+
+/** A flat layout: code one folder below, in a folder that isn't a package, such as `app/main.py`. */
+function hasFlatCode(dir: string): boolean {
+  return globSync("*/*.py", { cwd: dir, expandDirectories: false, ignore: IGNORE }).some((file) => {
+    const [folder, name] = file.split("/");
+    return !NOT_AN_APP.has(folder) && name !== "conftest.py" && !isTestPath(file);
+  });
+}
+
+/**
+ * The topmost manifest of each tree that has code; one with only tool settings has none.
+ * A flat layout counts only for a manifest that declares a project and has no
+ * project with code at or below it, which it would otherwise swallow.
+ */
 function detect({ cwd, find }: DetectInput): FoundProject[] {
-  const manifests = find(MANIFESTS).filter(
-    (file) => !VENDORED.test(file) && hasPythonCode(path.join(cwd, path.posix.dirname(file))),
-  );
-  return topmost(manifests).map((marker) => ({ path: path.posix.dirname(marker), marker }));
+  const manifests = find(MANIFESTS).filter((file) => !VENDORED.test(file));
+  const dirOf = (file: string) => path.posix.dirname(file);
+  const found = manifests.filter((file) => hasPythonCode(path.join(cwd, dirOf(file))));
+  const flat = manifests.filter((file) => {
+    const dir = dirOf(file);
+    const root = path.join(cwd, dir);
+    return (
+      !dir.split("/").some((folder) => NOT_AN_APP.has(folder)) &&
+      !found.some((other) => dir === "." || `${dirOf(other)}/`.startsWith(`${dir}/`)) &&
+      declaresPythonProject(root, path.posix.basename(file)) &&
+      hasFlatCode(root)
+    );
+  });
+  return topmost([...found, ...flat]).map((marker) => ({ path: dirOf(marker), marker }));
 }
 
 /** Where pytest writes its results, and the option that asks it to. */

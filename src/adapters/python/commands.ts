@@ -58,6 +58,18 @@ function hasSection(root: string, file: string, name: string): boolean {
   return text !== undefined && [...sections(text).keys()].some((s) => s === name || s.startsWith(`${name}.`));
 }
 
+/**
+ * Whether the manifest describes a project of its own, not only tool settings:
+ * `[project]`, `[build-system]` or Poetry in `pyproject.toml`, `[metadata]` or
+ * `[options]` in `setup.cfg`, a requirement in `requirements.txt`, any `setup.py`.
+ */
+export function declaresPythonProject(root: string, file: string): boolean {
+  if (file === "setup.py") return true;
+  if (file === "requirements.txt") return /^[ \t]*[^#\s]/m.test(read(root, file) ?? "");
+  const names = file === "setup.cfg" ? ["metadata", "options"] : ["project", "build-system", "tool.poetry"];
+  return names.some((name) => hasSection(root, file, name));
+}
+
 /** The settings of the configuration mypy reads, in its order of preference; undefined without one. */
 function mypySettings(root: string): string | undefined {
   for (const file of ["mypy.ini", ".mypy.ini"]) {
