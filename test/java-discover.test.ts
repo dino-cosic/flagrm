@@ -9,6 +9,7 @@ import { discoverSpring } from "../src/adapters/java/spring.js";
 import { takeBaseline } from "../src/core/baseline.js";
 import { loadConfig } from "../src/core/config.js";
 import { discoverCandidates } from "../src/core/inventory.js";
+import { findIdentifiers } from "../src/core/mentions.js";
 import { getAdapter, resolveProjects } from "../src/core/registry.js";
 import { verifyFlag } from "../src/core/verify/index.js";
 import { projectContext } from "./support/projects.js";
@@ -707,5 +708,59 @@ describe("a one-word key", () => {
   it("passes once `exclude` names the unrelated files", async () => {
     const result = await verify(UNRELATED, ["themes.json", "src/main/resources/application.yml"]);
     expect(result).toEqual({ status: "warn", fails: [] });
+  });
+});
+
+describe("the text before a dotted property name", () => {
+  const FLAG = "features.new-checkout";
+  const LEFT = [
+    "%dev.features.new-checkout=true",
+    "%dev,test.features.new-checkout=true",
+    '"%dev".features.new-checkout: true',
+    '"%dev.features.new-checkout": true',
+    "%prod.features.newCheckout=true",
+    "systemProp.features.new-checkout=true",
+    "env.features.new-checkout=true",
+    "value: {{ .Values.features.newCheckout }}",
+    "run: helm upgrade x --set app.features.new-checkout=true",
+    "args: -features.new-checkout=true",
+  ];
+  const OTHER = [
+    "billing.features.new-checkout=true",
+    "sub-features.new-checkout=true",
+    "a[0].features.new-checkout=true",
+    "my.env.features.new-checkout=true",
+    "billing.%x.y.features.new-checkout=true",
+  ];
+
+  const hits = (line: string) => {
+    write("src/main/resources/application.properties", `${line}\n`);
+    return findIdentifiers([projectContext("java", tmp)], [FLAG, "features.newCheckout"], [], {
+      properties: new Set([FLAG, "features.newCheckout"]),
+    });
+  };
+
+  it.each(LEFT)("is the same property: %s", (line) => {
+    expect(hits(line)).toHaveLength(1);
+  });
+
+  it.each(OTHER)("is another's: %s", (line) => {
+    expect(hits(line)).toEqual([]);
+  });
+
+  it.each(["%dev.", "%dev,test."])("fails verify on a setting left under %s", async (profile) => {
+    const setting = `${profile}${FLAG}=true\n`;
+    write("src/main/resources/application.properties", `${FLAG}=false\n${setting}`);
+    write("src/main/java/A.java", `class A { @ConfigProperty(name = "${FLAG}") boolean on; }\n`);
+    write("flagrm.config.yaml", "projects:\n  - { name: api, adapter: java, path: ., build: false, test: false }\n");
+    const workspace = resolveProjects(loadConfig({}, tmp));
+    await takeBaseline(tmp, workspace, FLAG, { checks: false });
+    write("src/main/java/A.java", "class A {}\n");
+    write("src/main/resources/application.properties", setting);
+    const { report } = await verifyFlag(tmp, resolveProjects(loadConfig({}, tmp)), FLAG, {
+      skip: ["build", "tests"],
+      reuse: false,
+    });
+    expect(report.checks.find((c) => c.id === "leftovers")?.status).toBe("fail");
   });
 });

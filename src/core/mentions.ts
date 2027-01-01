@@ -121,16 +121,32 @@ export interface IdentifierHit {
   isConfigKey: boolean;
 }
 
-/** What may come before a key on its line: indentation, a YAML list `- `, `export `, dotted parents (`features.`). */
-const CONFIG_KEY_HEAD = /^[ \t]*(?:-[ \t]+)?(?:export[ \t]+)?(?:[\w-]+\.)*$/;
+/**
+ * What may come before a key on its line: indentation, a YAML list `- `, `export `, a Quarkus profile
+ * (`%dev.`), dotted parents (`features.`).
+ */
+const CONFIG_KEY_HEAD = /^[ \t]*(?:-[ \t]+)?(?:export[ \t]+)?(?:["']?%[\w-]+(?:,%?[\w-]+)*["']?\.)?(?:[\w-]+\.)*$/;
+/** A quoted key with a Quarkus profile (`"%dev.features.x":`): the one string whose property name counts. */
+const QUOTED_PROFILE_HEAD = /^[ \t]*["']%[\w-]+(?:,%?[\w-]+)*\.$/;
+const QUOTED_KEY_TAIL = /^["'][ \t]*:(?=\s|$)/;
 /** What follows a key in a key/value file: `:` and whitespace (YAML), or `=` but not `==`. */
 const CONFIG_KEY_TAIL = /^[ \t]*(?::(?=\s|$)|=(?!=))/;
 
 /**
  * No longer property name ends here: `billing.features.x` isn't `features.x`,
- * while `-Dfeatures.x` and `--features.x` on a command line set it.
+ * nor is `sub-features.x` or `a[0].features.x`. These before it still name the
+ * same property: `-D` and `--` on a command line, Quarkus profiles (`%dev.`,
+ * `%dev,test.`), `systemProp.` (gradle.properties), `env.`, a Helm `.Values.`
+ * and the path of a Helm `--set`.
  */
-const PROPERTY_START = "(?:(?<![\\w$.\\-])|(?<=(?<![\\w$.\\-])(?:-D|--)))";
+const PROPERTY_START = `(?:${[
+  "(?<![\\w$])(?<![\\w$.\\-\\]][.\\-])",
+  "(?<=(?<![\\w$.\\-])(?:-D|--))",
+  "(?<=%[\\w\\-]+(?:,%?[\\w\\-]+)*[\"']?\\.)",
+  "(?<=(?<![\\w$.\\-\\]])(?:systemProp|env|(?:\\$?\\.)?Values)\\.)",
+  // Bounded, so that a long dotted line stays linear.
+  "(?<=--set(?:-string)?[ \\t=]+[\"']?(?:[\\w\\-]+\\.){1,12})",
+].join("|")})`;
 
 /**
  * Find every whole-word use of `names` (calls included, unlike aliases in
@@ -196,8 +212,11 @@ export function findIdentifiers(
       for (const m of text.matchAll(pattern)) {
         const isPath = m.groups?.path !== undefined || m.groups?.property !== undefined;
         const cls = mask ? mask[m.index] : 0;
-        if (!isPath && (json || cls === LEX_STRING)) continue;
         const end = m.index + m[0].length;
+        const head = text.slice(text.lastIndexOf("\n", m.index - 1) + 1, m.index);
+        const profileKey =
+          keyValue && QUOTED_PROFILE_HEAD.test(head) && QUOTED_KEY_TAIL.test(text.slice(end, end + 80));
+        if (!isPath && (json || (cls === LEX_STRING && !profileKey))) continue;
         hits.push({
           project: ctx.name,
           file,
@@ -205,9 +224,7 @@ export function findIdentifiers(
           token: m[0],
           inComment: cls === LEX_COMMENT,
           isConfigKey:
-            keyValue &&
-            CONFIG_KEY_HEAD.test(text.slice(text.lastIndexOf("\n", m.index - 1) + 1, m.index)) &&
-            CONFIG_KEY_TAIL.test(text.slice(end, end + 80)),
+            profileKey || (keyValue && CONFIG_KEY_HEAD.test(head) && CONFIG_KEY_TAIL.test(text.slice(end, end + 80))),
         });
       }
     }

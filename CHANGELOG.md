@@ -28,7 +28,8 @@ contain breaking changes.
   TRX file and left unread.
 - Removing `features.new-checkout` no longer fails on another flag's
   `billing.features.new-checkout=true`, and now finds
-  `-Dfeatures.new-checkout=true` on a command line.
+  `-Dfeatures.new-checkout=true` on a command line. Quarkus profile keys
+  (`%dev.features.new-checkout`) still fail.
 - A Java enum constant with a key, `NEW_CHECKOUT("new-checkout")`, is now the
   flag `new-checkout`, not `NEW_CHECKOUT` (`baseline` takes either), so its
   settings are found; the removal passed with them left behind.
