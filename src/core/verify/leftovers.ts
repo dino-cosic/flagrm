@@ -21,6 +21,9 @@ const STILL: Record<FlagCandidateSource, string> = {
   "object-key": "still defined",
 };
 
+/** No separator and no inner capital: `search`, not `new-checkout`, `newCheckout` or `NEW_CHECKOUT`. */
+const ONE_WORD = /^[A-Za-z][a-z0-9]*$/;
+
 export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
   const byKind = (kind: string) => v.baseline.names.filter((n) => n.kind === kind).map((n) => n.name);
   const literals = byKind("literal");
@@ -32,19 +35,25 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
   const seen = new Set<string>();
   const add = (f: CheckFinding) => {
     const key = `${f.file}:${f.line}:${f.severity}`;
-    if (seen.has(key)) return;
+    if (seen.has(key)) return false;
     seen.add(key);
     findings.push(f);
+    return true;
   };
 
+  let possible = 0;
   for (const m of findMentions(contexts, literals, byKind("alias"), { comments: true, json })) {
-    add({
-      severity: m.inComment ? "warn" : "fail",
+    // A flag that is one plain word (`search`) is also a word of translations, API files and test data.
+    const unsure = !m.inComment && m.mayBeOther && ONE_WORD.test(m.token);
+    const verb = m.inComment ? "comment mentions" : unsure ? "may still name" : "still references";
+    const added = add({
+      severity: m.inComment || unsure ? "warn" : "fail",
       project: m.project,
       file: m.file,
       line: m.line,
-      message: `${m.inComment ? "comment mentions" : "still references"} ${m.token}`,
+      message: `${verb} ${m.token}`,
     });
+    if (added && unsure) possible++;
   }
   // The other spellings of the flag the projects' adapters know. A dotted one is a whole property name,
   // as is a dotted flag that has such spellings (`features.new-checkout`).
@@ -128,7 +137,11 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
   const summary =
     findings.length === 0
       ? "no recorded name left in code or config"
-      : [fails && `${plural(fails, "reference")} left`, warns && `${plural(warns, "comment")} naming the flag`]
+      : [
+          fails && `${plural(fails, "reference")} left`,
+          warns > possible && `${plural(warns - possible, "comment")} naming the flag`,
+          possible && `${plural(possible, "JSON string")} that may name it`,
+        ]
           .filter(Boolean)
           .join(", ");
   const offTests = deletedTextFindings(v);

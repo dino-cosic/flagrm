@@ -5,7 +5,9 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { takeBaseline } from "../src/core/baseline.js";
 import { loadConfig } from "../src/core/config.js";
+import { stopDecision } from "../src/core/hook.js";
 import { buildInventory } from "../src/core/inventory.js";
+import { verifyMarkdown } from "../src/core/markdown.js";
 import { resolveProjects } from "../src/core/registry.js";
 import { verifyFlag } from "../src/core/verify/index.js";
 
@@ -121,3 +123,37 @@ it("reads a large JSON file quickly", async () => {
   const { findings } = await leftovers("python", { "big.json": `[\n${rows}"${FLAG}"]\n` });
   expect(findings).toEqual([`fail big.json still references ${FLAG}`]);
 }, 30_000);
+
+describe("a one-word flag in JSON", () => {
+  const TEXTS = { "i18n.json": '{"search": "Search"}\n', "openapi.json": '{"tags": ["search"]}\n' };
+
+  it("warns, in the report, markdown and Stop hook alike, and fails with --strict", async () => {
+    const { status, findings } = await leftovers("typescript", TEXTS, "search");
+    expect(status).toBe("warn");
+    expect(findings.sort()).toEqual([
+      "warn i18n.json may still name search",
+      "warn openapi.json may still name search",
+    ]);
+
+    const workspace = resolveProjects(loadConfig({}, tmp));
+    const { report } = await verifyFlag(tmp, workspace, "search", { reuse: false });
+    expect(report.checks.find((c) => c.id === "leftovers")?.summary).toBe("2 JSON strings that may name it");
+    expect(report.status).not.toBe("fail");
+    expect(verifyMarkdown(report, tmp)).toContain("may still name search");
+    expect(stopDecision(tmp, {})).toMatchObject({ block: false });
+
+    const strict = await verifyFlag(tmp, workspace, "search", { strict: true, reuse: false });
+    expect(strict.report.status).toBe("fail");
+    expect(stopDecision(tmp, {})).toMatchObject({ block: true });
+  });
+
+  it("fails on a boolean setting, and on a flag of several words anywhere", async () => {
+    const one = await leftovers("typescript", { "flags.json": '{"search": false}\n' }, "search");
+    expect(one.status).toBe("fail");
+    fs.rmSync(path.join(tmp, ".git"), { recursive: true, force: true });
+    const several = await leftovers("typescript", TEXTS_OF("new-search"), "new-search");
+    expect(several.status).toBe("fail");
+  });
+});
+
+const TEXTS_OF = (flag: string) => ({ "i18n.json": `{"title": "${flag}"}\n` });

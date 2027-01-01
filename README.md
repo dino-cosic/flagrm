@@ -179,7 +179,11 @@ compiler cannot see: config files, templates, comments and wrappers.
   projects, `.json` files are read as YAML is: a key or a whole string that is
   the flag fails. Not read for this: `package.json`, `composer.json`,
   `tsconfig*.json`, `jsconfig*.json` and `*-lock.json`, `npm-shrinkwrap.json`,
-  `packages.lock.json`, nor files in ignored folders.
+  `packages.lock.json`, nor files in ignored folders. A flag that is one plain
+  word (`search`, `dark`) is often another thing there, so only a key set to
+  `true` or `false` fails, and any other match is a warning. `.jsonc` and
+  `.json5` files, escaped characters in keys, and a dotted flag written as
+  nested objects are not read.
 - **`dead-code`**: a method, property, field or type the removal left named
   only where it is declared is a warning (compilers don't report public
   members).
@@ -509,8 +513,10 @@ Known limits:
   reported as leftovers, unless the key is itself the flag.
 - A key that is the flag itself fails wherever it is, such as `new-checkout`
   under `billing:`, even when code reads `billing.new-checkout` as another flag.
-  So does a JSON string that is just the flag, which is likelier for a one-word
-  key such as `dark`. Put such files under `exclude`.
+  So does a JSON string that is just a flag of several words. Put such files
+  under `exclude`.
+- `.jsonc` and `.json5` files, escaped characters in JSON keys, and a dotted
+  flag written as nested JSON objects are not read.
 - `@ConfigurationProperties` fields and their getters are not followed.
 - Kotlin sources are only searched for leftovers.
 - Android builds need `adapter: generic`: the default commands are not made for

@@ -12,7 +12,9 @@ contain breaking changes.
 
 - `leftovers` now reads the `.json` files of `typescript`, `go`, `java` and
   `python` projects: a flag left as a key or a value in `flags.json`
-  passed. A removal that passed with 1.5.0 can fail now.
+  passed. A removal that passed with 1.5.0 can fail now. For a flag that is one
+  plain word (`search`), only a key set to `true` or `false` fails there, and
+  any other match is a warning.
 - A passing test that prints `<error>`, `<failure>` or `<skipped>` (in CDATA,
   `<system-out>`, `<system-err>` or a comment) is no longer read as failed or
   skipped from JUnit results.

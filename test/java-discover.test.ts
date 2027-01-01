@@ -687,10 +687,9 @@ describe("a one-word key", () => {
     if (exclude.length) write("flagrm.config.yaml", `${project}exclude: ${JSON.stringify(exclude)}\n`);
     const { report } = await verifyFlag(tmp, workspace(), "dark", { skip: ["build", "tests"], reuse: false });
     const check = report.checks.find((c) => c.id === "leftovers");
-    return {
-      status: check?.status,
-      fails: (check?.findings ?? []).filter((f) => f.severity === "fail").map((f) => path.basename(f.file as string)),
-    };
+    const named = (severity: string) =>
+      (check?.findings ?? []).flatMap((f) => (f.severity === severity && f.file ? [path.basename(f.file)] : []));
+    return { status: check?.status, fails: named("fail").sort(), warns: named("warn").sort() };
   }
 
   const UNRELATED = {
@@ -699,15 +698,25 @@ describe("a one-word key", () => {
     "docs.yml": "theme: dark\nnote: a dark theme\n",
   };
 
-  it("fails on unrelated JSON values and YAML keys of that word, not on unquoted values", async () => {
+  it("warns about unrelated JSON and fails on unrelated YAML keys of that word", async () => {
     const result = await verify(UNRELATED);
-    expect(result.status).toBe("fail");
-    expect(result.fails.sort()).toEqual(["application.yml", "themes.json"]);
+    expect(result).toEqual({ status: "fail", fails: ["application.yml"], warns: ["themes.json"] });
   });
 
   it("passes once `exclude` names the unrelated files", async () => {
     const result = await verify(UNRELATED, ["themes.json", "src/main/resources/application.yml"]);
-    expect(result).toEqual({ status: "warn", fails: [] });
+    expect(result).toEqual({ status: "warn", fails: [], warns: [] });
+  });
+
+  it("fails on a JSON key of that word set to true or false", async () => {
+    const result = await verify({
+      "a.json": '{"dark": true}\n',
+      "b.json": '{\n  "dark" /* off */: false\n}\n',
+      "c.json": '{"dark": {"en": "Dark"}}\n',
+      "d.json": '{"tags": ["dark"]}\n',
+      "e.json": '{"dark": tru',
+    });
+    expect(result).toEqual({ status: "fail", fails: ["a.json", "b.json"], warns: ["c.json", "d.json", "e.json"] });
   });
 });
 

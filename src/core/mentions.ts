@@ -27,7 +27,13 @@ export interface Mention {
   /** An alias inside a comment (only with `comments: true`). */
   inComment: boolean;
   snippet: string;
+  /** A literal in a `.json` file that is not a key set to true or false: it may name something else. */
+  mayBeOther: boolean;
 }
+
+/** What follows the key of a boolean setting in JSON, comments removed. */
+const BOOLEAN_VALUE = /^\s*:\s*"?(?:true|false)(?![\w-])/;
+const JSON_COMMENT = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
 
 /** `.json` files that a package manager or compiler owns: nothing in them configures a flag. */
 const TOOL_JSON = /^(?:package|npm-shrinkwrap|composer|packages\.lock|[\w.-]*-lock|(?:ts|js)config[\w.-]*)\.json$/i;
@@ -100,6 +106,12 @@ export function findMentions(
           kind: literal !== undefined ? "literal" : "alias",
           isTest,
           inComment,
+          mayBeOther:
+            json &&
+            literal !== undefined &&
+            !BOOLEAN_VALUE.test(
+              text.slice(m.index + m[0].length, m.index + m[0].length + 200).replace(JSON_COMMENT, ""),
+            ),
           snippet: source.snippet(m.index),
         });
       }
