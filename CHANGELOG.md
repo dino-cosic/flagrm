@@ -42,6 +42,7 @@ contain breaking changes.
   methods is no longer reported as not run when its tests ran.
 - Go: a deleted testify suite method (`TestCartSuite/TestOffPath`) counts as
   deleted by the removal instead of unexplained.
+- Go: the flag's value is followed from the first entry of a `var (` block.
 
 ## [1.5.0] - 2027-01-01
 

@@ -199,3 +199,19 @@ describe("Go unused code", () => {
     expect(goAdapter.unusedDiagnostics?.(ctx, input(""))).toEqual({ diagnostics: [], compared: true });
   });
 });
+
+describe("a var block", () => {
+  const block = (lines: string) => names(`var (\n${lines}\n)`);
+
+  it.each([
+    ["its first entry", `\tfirst = ${EVAL}\n\tsecond = ${EVAL}`],
+    ["a typed entry", `\tfirst bool = ${EVAL}\n\tsecond = ${EVAL}`],
+    ["an entry after a comment", `\t// gates\n\tfirst = ${EVAL}\n\n\tsecond = ${EVAL}`],
+  ])("follows %s", (_name, lines) => {
+    expect(block(lines)).toEqual(["local first", "local second"]);
+  });
+
+  it("follows the first entry of a block in a function", () => {
+    expect(inFunc(`var (\n\t\tfirst, err = ${EVAL}\n\t)`)).toEqual(["local first"]);
+  });
+});
