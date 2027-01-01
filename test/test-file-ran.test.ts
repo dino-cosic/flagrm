@@ -94,6 +94,37 @@ describe("the warning that none of a file's tests ran", () => {
     expect(warned("cart/testhelpers_test.go", "package cart\n\nfunc setup(t *testing.T) {}\n")).toBe(false);
   });
 
+  it("isn't given for Java test configuration or helpers without tests", () => {
+    expect(
+      warned("src/test/java/shop/TestConfig.java", "package shop;\n\n@TestConfiguration\nclass TestConfig {}\n"),
+    ).toBe(false);
+    expect(
+      warned("src/test/java/shop/AbstractCartTest.java", "package shop;\n\nabstract class AbstractCartTest {}\n"),
+    ).toBe(false);
+  });
+
+  it("is given for a Java file that declares or inherits tests", () => {
+    expect(
+      warned("src/test/java/shop/CartTest.java", "package shop;\nclass CartTest {\n  @Test\n  void total() {}\n}\n"),
+    ).toBe(true);
+    expect(
+      warned(
+        "src/test/java/shop/OldTest.java",
+        "public class OldTest extends TestCase {\n  public void testTotal() {}\n}\n",
+      ),
+    ).toBe(true);
+    expect(warned("src/test/java/shop/SumTest.java", "class SumTest extends AbstractCartTest {}\n")).toBe(true);
+  });
+
+  it("isn't given for a class with only @Nested tests that ran", () => {
+    const test = file(
+      "src/test/java/shop/CartTest.java",
+      "package shop;\nclass CartTest {\n  @Nested\n  class Off {\n    @Test\n    void legacy() {}\n  }\n}\n",
+    );
+    expect(testFileRan(test, tmp, ["shop.CartTest$Off › legacy()"])).toBe(true);
+    expect(testFileRan(test, tmp, ["shop.CartTestExtra › legacy()"])).toBe(false);
+  });
+
   it("is given for a Python or Go file that declares tests", () => {
     expect(warned("tests/test_cart.py", "def test_total():\n    pass\n")).toBe(true);
     expect(warned("tests/test_async.py", "class TestCart:\n    async def testTotal(self):\n        pass\n")).toBe(true);

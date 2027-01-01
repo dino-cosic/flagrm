@@ -440,12 +440,34 @@ const SPEC_FILE = /\.(?:spec|test)\.[^./\\]+$/;
 const NOT_CODE =
   /(?:^|[/\\])\.[^/\\]*$|\.(?:json[c5]?|ya?ml|toml|ini|cfg|conf|config|properties|env|xml|xsd|xslt?|html?|s?css|sass|less|mdx?|markdown|txt|rst|adoc|csv|tsv|dat|snap|golden|approved|har|log|lock|resx|settings|csproj|fsproj|vbproj|sln|slnx|props|targets|graphql|jinja2?|j2|tmpl|png|jpe?g|gif|svg|webp|ico|bmp|pdf|zip|gz|jar|bin|wasm|parquet|xlsx|docx|pem|crt|key|cer|pfx)$/i;
 
-/** Go and Python tests are recognizably declared; a file there without one (`conftest.py`) only helps others. */
+/** Go, Java and Python tests are recognizably declared; a file there without one (`conftest.py`) only helps others. */
 const TEST_DECLARATION: Record<string, (text: string) => boolean> = {
   ".go": (text) => /^func\s+(?:\([^()]*\)\s*)?(?:Test|Fuzz|Example)\w*\s*\(/m.test(text),
+  ".java": (text) =>
+    /@(?:[\w$]+\.)*(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate|ArchTest|Property)\b|\bvoid\s+test\w*\s*\(\s*\)/.test(
+      text,
+    ) || inheritsTests(text),
   // A test class may only inherit its tests.
   ".py": (text) => /^[^\S\n]*(?:async\s+)?def\s+test\w*\s*[([]/m.test(text) || declaresTestClass(text),
 };
+
+/**
+ * A Java class named like a test that extends another, unless its line says
+ * `abstract`: one may only inherit its tests, an abstract one runs none of its
+ * own. A token scan, since a regex over a long line with many classes is slow.
+ */
+function inheritsTests(text: string): boolean {
+  for (const line of text.split("\n")) {
+    if (!line.includes("extends") || /\babstract\b/.test(line)) continue;
+    let test = false;
+    for (const [token, name] of line.matchAll(/\bclass\s+(\w+)|\bextends\b|\{/g)) {
+      if (name) test = /Tests?$/.test(name);
+      else if (token === "{") test = false;
+      else if (test) return true;
+    }
+  }
+  return false;
+}
 
 /**
  * `class X(…):` where `X` or a base is named like a test. The bases end at the
@@ -505,8 +527,10 @@ export function testFileRan(file: string, root: string, names: string[]): boolea
   const describe = /\b(?:describe|suite|context)(?:\.\w+)?\s*\(\s*(["'`])((?:(?!\1).)+)\1/.exec(text)?.[2];
   if (describe) keys.push(describe);
   for (const m of text.matchAll(/\bfunc (Test\w+)|\bdef (test_\w+)/g)) keys.push(m[1] ?? m[2]);
-  const ns = /^\s*(?:namespace|package)\s+([\w.]+)/m.exec(text)?.[1];
+  const ns = /^[^\S\n]*(?:namespace|package)\s+([\w.]+)/m.exec(text)?.[1];
   const qualified = ns ? `${ns}.${base}` : base;
-  const className = new RegExp(`(?:^|[./\\\\ ])${escapeRegExp(qualified)}(?:[./\\\\ ]|$)`);
+  // Surefire and Gradle name a `@Nested` class `CartTest$Off`.
+  const end = path.extname(file) === ".java" ? "./\\\\ $" : "./\\\\ ";
+  const className = new RegExp(`(?:^|[./\\\\ ])${escapeRegExp(qualified)}(?:[${end}]|$)`);
   return names.some((name) => className.test(name) || keys.some((key) => name.includes(key)));
 }

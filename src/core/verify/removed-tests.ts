@@ -324,10 +324,68 @@ function csTests(text: string): string[] {
   });
 }
 
+/** How deep a Java class can be nested for its tests to be read. */
+const MAX_NESTED = 20;
+
+/** JUnit annotations that make a method a test. */
+const JAVA_TEST = /^(?:Test|ParameterizedTest|RepeatedTest)$/;
+
+/**
+ * An annotation's name, a type declaration's name, a brace or semicolon, or a
+ * name before `(`. `Cart.class` declares nothing.
+ */
+const JAVA_TOKEN =
+  /@\s*(?:[\w$]+\s*\.\s*)*([\w$]+)|(?<![\w$.])(?:class|record|interface|enum)\s+([\w$]+)|[{};]|(?<![\w$])([\w$]+)\s*\(/g;
+
+/** Test methods as JUnit XML names them: `package.Class$Nested › method`. */
+function javaTests(text: string): string[] {
+  // Comments and literals blanked: nothing in them declares anything or opens a block.
+  const code = computeCodeMask(text);
+  let plain = "";
+  for (let i = 0; i < text.length; i++) plain += code[i] || text[i] === "\n" ? text[i] : " ";
+  // Not `^\s*`: from every line start it would run over all the blank lines below.
+  const pkg = /^[^\S\n]*package\s+([\w.]+)\s*;/m.exec(plain)?.[1];
+  const pairs = bracketPairs(plain, code);
+  const out: string[] = [];
+  /** One entry per open brace: whether it opens a type, whose name is then in `classes`. */
+  const open: boolean[] = [];
+  const classes: string[] = [];
+  let type: string | undefined;
+  let test = false;
+  const tokens = new RegExp(JAVA_TOKEN);
+  for (let m = tokens.exec(plain); m; m = tokens.exec(plain)) {
+    const [token, annotation, declared, method] = m;
+    if (annotation) {
+      test ||= JAVA_TEST.test(annotation);
+      // Its arguments can hold anything, braces included.
+      const paren = /^\s*\(/.exec(plain.slice(tokens.lastIndex));
+      if (paren) {
+        const close = pairs[tokens.lastIndex + paren[0].length - 1];
+        if (close !== -1) tokens.lastIndex = close + 1;
+      }
+    } else if (declared) type = declared;
+    else if (method) {
+      // No real test sits this deep, and each would copy every name above it.
+      if (!test || classes.length > MAX_NESTED) continue;
+      out.push(`${pkg ? `${pkg}.` : ""}${classes.join("$")}${JUNIT_SEPARATOR}${method}`);
+      test = false;
+    } else {
+      if (token === "{") {
+        open.push(type !== undefined);
+        if (type !== undefined) classes.push(type);
+      } else if (token === "}" && open.pop()) classes.pop();
+      type = undefined;
+      test = false;
+    }
+  }
+  return out;
+}
+
 /** The tests a test file declares, named as result files name them where the syntax allows. */
 export function declaredTests(text: string, file: string): string[] {
   if (/\.[cm]?[jt]sx?$/.test(file)) return jsTests(text);
   if (file.endsWith(".cs")) return csTests(text);
+  if (file.endsWith(".java")) return javaTests(text);
   if (file.endsWith(".go")) return [...text.matchAll(/\bfunc (Test\w+)\s*\(/g)].map((m) => m[1]);
   if (file.endsWith(".py")) return [...text.matchAll(/^\s*def (test_\w+)\s*\(/gm)].map((m) => m[1]);
   return [];

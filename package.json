@@ -52,6 +52,8 @@
     "react",
     "nodejs",
     "golang",
+    "java",
+    "spring",
     "cli"
   ],
   "dependencies": {

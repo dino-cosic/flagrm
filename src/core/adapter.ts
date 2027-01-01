@@ -58,7 +58,11 @@ export interface Adapter {
   resultsHint?(ctx: ProjectContext, dirs: { fromProject: string; fromConfig: string; root: string }): string;
   /** The command's log names every test, so `testResults` isn't needed. */
   logNamesTests?(command: string): boolean;
-  /** Other spellings under which configuration sets the flag, matched ignoring case (`FEATURES_NEWCHECKOUT`). */
+  /**
+   * Other spellings under which configuration sets the flag, matched ignoring case (`FEATURES_NEWCHECKOUT`).
+   * The first names the property: `leftovers` takes two names with the same first spelling for one.
+   * Later ones may be shared by two properties.
+   */
   configKeys?(flag: string): string[];
   /** Candidate flag names for `flagrm list`. */
   discover(ctx: ProjectContext): Promise<FlagCandidate[]>;
