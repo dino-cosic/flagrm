@@ -32,7 +32,8 @@ contain breaking changes.
   (`%dev.features.new-checkout`) still fail.
 - A Java enum constant with a key, `NEW_CHECKOUT("new-checkout")`, is now the
   flag `new-checkout`, not `NEW_CHECKOUT` (`baseline` takes either), so its
-  settings are found; the removal passed with them left behind.
+  settings are found; the removal passed with them left behind. A value such
+  as `"true"`, `"default"` or a ticket number is not taken for a key.
 - TypeScript: a flag read from a flag object by its own key
   (`useFlags()["new-checkout"]`, `const { "new-checkout": on } = useFlags()`) is
   listed, and `verify` fails while such a read is left.

@@ -21,12 +21,19 @@ interface Constant {
 /** What a flag's key looks like: `new-checkout`, `features.new_checkout`, not a sentence. */
 const KEY_LIKE = /^(?=[^A-Za-z]*[A-Za-z])[A-Za-z0-9]+(?:[._:-][A-Za-z0-9]+)*$/;
 
+/** A value or a ticket, never a constant's key. */
+const NOT_A_KEY = /^(?:true|false|on|off|yes|no|null|none|default|enabled|disabled)$/i;
+const TICKET = /^[A-Z][A-Z0-9]*-\d+$/;
+
 /**
  * The key among a constant's string arguments: the only one that looks like a
  * key, or of several the only one with the words of the constant's name.
  */
 function constantKey(args: string[], name: string): string | undefined {
-  const keys = args.map(literal).filter((key): key is string => key !== undefined && KEY_LIKE.test(key));
+  const keys = args
+    .map(literal)
+    .filter((key): key is string => key !== undefined && KEY_LIKE.test(key))
+    .filter((key) => !NOT_A_KEY.test(key) && !TICKET.test(key));
   if (keys.length < 2) return keys[0];
   const own = camelKey(name);
   const named = keys.filter((key) => camelKey(key) === own || camelKey(key.slice(key.lastIndexOf(".") + 1)) === own);

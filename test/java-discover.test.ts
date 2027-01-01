@@ -711,6 +711,21 @@ describe("a one-word key", () => {
   });
 });
 
+describe("an enum constant's string that can't be a key", () => {
+  it.each(["true", "OFF", "yes", "none", "Default", "enabled", "PROJ-123"])("keeps the name over %s", async (value) => {
+    write("src/main/java/Feature.java", `enum Feature {\n  NEW_CHECKOUT("${value}");\n  Feature(String s) {}\n}\n`);
+    expect((await discover()).map((c) => c.flag)).toEqual(["NEW_CHECKOUT"]);
+  });
+
+  it("takes the key beside such a value, and a single key without a word of the name", async () => {
+    write(
+      "src/main/java/Feature.java",
+      'enum Feature {\n  NEW_CHECKOUT("nc-v2", "PROJ-1"),\n  SEARCH("true", "find-v2");\n  Feature(String a, String b) {}\n}\n',
+    );
+    expect((await discover()).map((c) => c.flag).sort()).toEqual(["find-v2", "nc-v2"]);
+  });
+});
+
 describe("the text before a dotted property name", () => {
   const FLAG = "features.new-checkout";
   const LEFT = [
