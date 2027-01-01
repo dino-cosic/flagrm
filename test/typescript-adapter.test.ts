@@ -32,7 +32,7 @@ const commands = (dir = ".") => getAdapter("typescript").defaultCommands?.(conte
 
 describe("the typescript adapter", () => {
   it("is asked after dotnet and has its own methods", () => {
-    expect([...ADAPTER_IDS]).toEqual(["angular", "dotnet", "typescript", "go", "generic"]);
+    expect([...ADAPTER_IDS]).toEqual(["angular", "dotnet", "typescript", "go", "java", "generic"]);
     expect(context().project.methods).toEqual([
       "isEnabled",
       "isFeatureEnabled",
