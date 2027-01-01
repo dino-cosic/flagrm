@@ -199,6 +199,55 @@ describe("detection of Android builds", () => {
     expect(java()).toEqual([["java", ".", "settings.gradle"]]);
   });
 
+  it.each([
+    'apply from: "$rootDir/gradle/java.gradle"',
+    'apply(from = "../gradle/java.gradle.kts")',
+    "apply<JavaPlugin>()",
+    "apply plugin: JavaPlugin",
+    "apply(plugin = libs.plugins.acme.get().pluginId)",
+  ])("keeps a build with a module that says %s", (line) => {
+    write("settings.gradle", "include ':app', ':server'\n");
+    write("app/build.gradle", APP);
+    write("server/build.gradle", `${line}\n`);
+    expect(java()).toEqual([["java", ".", "settings.gradle"]]);
+  });
+
+  it.each([
+    'subprojects { if (name == "server") { apply from: "java.gradle" } }',
+    "allprojects { apply<JavaPlugin>() }",
+    "subprojects { apply plugin: JavaPlugin }",
+    "subprojects { if (name == 'server') apply plugin: 'com.acme.java-service' }",
+  ])("keeps a build whose root says %s", (line) => {
+    write("build.gradle", `${line}\n`);
+    write("app/build.gradle", APP);
+    expect(java()).toEqual([["java", ".", "build.gradle"]]);
+  });
+
+  it("leaves out a build whose blocks give every project only Android plugins", () => {
+    write("build.gradle", "subprojects { apply plugin: 'com.android.library' }\napply from: 'variables.gradle'\n");
+    write("app/build.gradle", APP);
+    expect(detected()).toEqual([]);
+  });
+
+  it.each([
+    [
+      "React Native",
+      'apply plugin: "com.android.application"\napply plugin: "com.facebook.react"\napply from: file("../../node_modules/@react-native-community/cli-platform-android/native_modules.gradle")\n',
+    ],
+    [
+      "Capacitor",
+      "apply plugin: 'com.android.application'\nrepositories { flatDir { dirs 'libs' } }\napply from: 'capacitor.build.gradle'\ntry {\n  apply plugin: 'com.google.gms.google-services'\n} catch (Exception e) {}\n",
+    ],
+  ])("leaves out a %s app module that has apply from", (_name, module) => {
+    write("android/settings.gradle", "include ':app'\n");
+    write(
+      "android/build.gradle",
+      'buildscript { dependencies { classpath "com.android.tools.build:gradle:8.7.2" } }\napply from: "variables.gradle"\n',
+    );
+    write("android/app/build.gradle", module);
+    expect(detected()).toEqual([]);
+  });
+
   it("applies nothing with apply false", () => {
     write(
       "build.gradle",
@@ -253,7 +302,7 @@ describe("detection of Android builds", () => {
     const space = " ".repeat(200_000);
     write(
       "build.gradle",
-      `id${space}x\napply${space}x\nclasspath${space}x\nalias${space}x\n${"id ".repeat(100_000)}\n${"id 'x' ".repeat(20_000)}\n${"plugins { ".repeat(20_000)}${" }".repeat(20_000)}`,
+      `id${space}x\napply${space}x\nclasspath${space}x\nalias${space}x\n${"id ".repeat(100_000)}\n${"id 'x' ".repeat(20_000)}\n${"subprojects { apply from: x } ".repeat(20_000)}\n${"plugins { ".repeat(20_000)}${" }".repeat(20_000)}`,
     );
     write("gradle/libs.versions.toml", `a = {${"{".repeat(200_000)}\n${space}x\n`);
     const started = Date.now();

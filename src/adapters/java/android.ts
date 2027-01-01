@@ -34,6 +34,9 @@ const IN_BLOCK =
 
 const ANDROID_CLASSPATH = /\bclasspath\s*(?:\(\s*)?["']com\.android\.tools\.build:gradle["':]/g;
 
+/** What applies a plugin without naming it: `apply from:`, `apply<X>()` and `apply plugin: SomeClass`. */
+const UNNAMED = /\bapply\s*(?:<|(?:\(\s*)?(?:from\s*[:=]|plugin\s*[:=]\s*(?=[A-Za-z_])))/g;
+
 const APPLY_FALSE = /\bapply\s*(?:\(\s*)?false\b/;
 
 /** A line of the catalog's `[plugins]`, as `{ id = "…" }` or `"id:version"`. */
@@ -69,13 +72,17 @@ function readBuildFile(source: string, catalog: Map<string, string>) {
     source,
     mask.map((c) => (c === LEX_CODE ? 1 : 0)),
   );
-  let read = 0;
-  for (const m of plain.matchAll(/\bplugins\s*\{/g)) {
-    const open = m.index + m[0].length - 1;
-    const close = pairs[open];
-    // A block inside one already read is part of it.
-    if (!inCode(m.index) || open < read || close === -1) continue;
-    read = close;
+  /** The braces of each block opened by `names`; one inside another is part of it. */
+  const blocks = (names: string) => {
+    const out: Array<[open: number, close: number]> = [];
+    for (const m of plain.matchAll(new RegExp(`\\b(?:${names})\\s*\\{`, "g"))) {
+      const open = m.index + m[0].length - 1;
+      const close = pairs[open];
+      if (inCode(m.index) && close !== -1 && open > (out.at(-1)?.[1] ?? -1)) out.push([open, close]);
+    }
+    return out;
+  };
+  for (const [open, close] of blocks("plugins")) {
     for (const n of plain.slice(open, close + 1).matchAll(IN_BLOCK)) {
       const name = n[1] ? `org.jetbrains.kotlin.${n[1]}` : (n[2] ?? n[3]);
       // A backtick name is a string to the lexer.
@@ -97,7 +104,16 @@ function readBuildFile(source: string, catalog: Map<string, string>) {
     return { id, applied };
   });
   const classpath = [...plain.matchAll(ANDROID_CLASSPATH)].some((m) => inCode(m.index));
-  return { plugins, classpath };
+  const unnamed = [...plain.matchAll(UNNAMED)].map((m) => m.index).filter(inCode);
+  // What `subprojects` and `allprojects` apply reaches modules that may say nothing themselves.
+  const others = found.filter((p, i) => plugins[i].applied && !isAndroid(p.id)).map((p) => p.index);
+  const reaching = [...unnamed, ...others].sort((a, b) => a - b);
+  let next = 0;
+  const shared = blocks("subprojects|allprojects").some(([open, close]) => {
+    while (reaching[next] < open) next++;
+    return reaching[next] < close;
+  });
+  return { plugins, classpath, unnamed: unnamed.length > 0, shared };
 }
 
 const isAndroid = (id: string) => id.startsWith("com.android.");
@@ -105,8 +121,9 @@ const isAndroid = (id: string) => id.startsWith("com.android.");
 /**
  * `buildFiles` are those of the build in `dir`, its root's and its modules',
  * without those of builds of their own. It is Android's when a file names an
- * Android plugin, no file applies a JVM plugin, and no module applies only
- * plugins that say neither, as a convention plugin may be a JVM one.
+ * Android plugin, no file applies a JVM plugin, and nothing else may: a module
+ * without an Android plugin that applies another (a convention plugin may be a
+ * JVM one) or one it doesn't name, or `subprojects`/`allprojects` doing so.
  * `below` an Android build, a build of Gradle plugins is its tooling.
  */
 export function isAndroidBuild(dir: string, buildFiles: string[], text: ReadText, below = false): boolean {
@@ -119,16 +136,18 @@ export function isAndroidBuild(dir: string, buildFiles: string[], text: ReadText
     if (top === "buildSrc") continue;
     const source = text(file);
     if (source === undefined) return false;
-    const { plugins, classpath } = readBuildFile(source, catalog);
+    const { plugins, classpath, unnamed, shared } = readBuildFile(source, catalog);
     const applied = plugins.filter((p) => p.applied).map((p) => p.id);
     if (below && applied.some((id) => PLUGIN_BUILD.has(id))) {
       pluginBuild = true;
       continue;
     }
     if (applied.some((id) => JVM.has(id))) return false;
-    const isModule = deeper.length > 0 && !path.basename(file).startsWith("settings.");
-    if (isModule && applied.length > 0 && !applied.some(isAndroid)) return false;
-    android ||= classpath || plugins.some((p) => isAndroid(p.id));
+    const namesAndroid = classpath || plugins.some((p) => isAndroid(p.id));
+    const settings = path.basename(file).startsWith("settings.");
+    if (deeper.length > 0 && !settings && !namesAndroid && (applied.length > 0 || unnamed)) return false;
+    if (deeper.length === 0 && shared) return false;
+    android ||= namesAndroid;
   }
   return android || pluginBuild;
 }
