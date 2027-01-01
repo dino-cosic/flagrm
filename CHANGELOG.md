@@ -35,6 +35,9 @@ contain breaking changes.
 - TypeScript: a flag read from a flag object by its own key
   (`useFlags()["new-checkout"]`, `const { "new-checkout": on } = useFlags()`) is
   listed, and `verify` fails while such a read is left.
+- TypeScript: the default `test` command keeps the options and the launcher of a
+  script such as `npx jest --config x.js` or `dotenv -e .env.test -- vitest`. A
+  script it can't read for certain runs as it is.
 
 ## [1.5.0] - 2027-01-01
 

@@ -386,6 +386,12 @@ frameworks; a workspace is one project.
 | `build` | the `build` script, else `tsc --noEmit` when there is a `tsconfig.json`, run with the package manager of the nearest lock file |
 | `test` | the `test` script; for Jest, Vitest and Create React App with the flags that write results, so `verify` compares tests by name |
 
+The flags go behind the `test` script when it calls its runner directly or
+through `cross-env`, `npx`, `yarn`, `pnpm`, `bunx`, `dotenv … --`, `nyc` or
+`c8`. From a script of several commands, the runner is called by itself with its
+own options. A script flagrm can't read for certain runs as it is, without
+results: `doctor` says so, and `test` and `testResults` fix it.
+
 A method called without arguments returns a flag object: in
 `const { newCheckout } = useFlags()` or `useFlags().newCheckout`, `newCheckout`
 is the flag of the config spelled that way (`new-checkout`, from any project).
