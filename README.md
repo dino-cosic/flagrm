@@ -91,7 +91,7 @@ only when you ask. The overview looks like this (abridged):
 - An AI coding agent that reads skills: Claude Code, GitHub Copilot or Codex
   (the Stop hook is Claude Code only)
 
-No `package.json` (a pure .NET or Go repository)? Install globally with
+No `package.json` (a pure .NET, Go, Java or Python repository)? Install globally with
 `npm install -g flagrm`, or run `npx flagrm`. The Stop hook runs
 `npx --no-install flagrm hook stop`, so it needs a local or a global install.
 
