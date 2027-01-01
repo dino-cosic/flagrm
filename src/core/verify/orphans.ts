@@ -127,7 +127,7 @@ function calledFromOutside(
   if (/^__\w+__$/.test(name)) return true;
   if (/^[Tt]est/.test(name) && isTestPath(path.relative(project, file))) return true;
   // Once for each file, however many of its declarations are asked about.
-  const lines = read.get(file) ?? pythonLines(text, computeLexicalMask(text, "hash"));
+  const lines = read.get(file) ?? pythonLines(text, computeLexicalMask(text, "python"));
   read.set(file, lines);
   const at = lineContaining(lines, offset);
   return at >= 0 && decoratorsAbove(lines, at).length > 0;

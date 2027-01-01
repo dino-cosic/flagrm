@@ -21,7 +21,7 @@ function classMembers(ctx: ProjectContext): FlagCandidate[] {
   for (const file of ctx.files) {
     const text = file.endsWith(".py") ? ctx.text(file) : undefined;
     if (text === undefined) continue;
-    const lines = pythonLines(text, computeLexicalMask(text, "hash"));
+    const lines = pythonLines(text, computeLexicalMask(text, "python"));
     const source = new SourceText(file, text);
     for (let at = 0; at < lines.length; at++) {
       const name = FLAG_CLASS.exec(lines[at].text)?.[1];

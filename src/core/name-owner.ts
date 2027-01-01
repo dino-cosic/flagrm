@@ -48,10 +48,10 @@ export function nameReads(
   const seen = new Set<string>();
   for (const { ctx } of projects) {
     for (const file of ctx.files) {
-      const python = file.endsWith(".py");
       const syntax = commentSyntax(file);
+      const python = syntax === "python";
       // Of the `#` languages only Python's declarations are read.
-      if (seen.has(file) || (only && !only.has(file)) || !syntax || (!python && syntax === "hash")) continue;
+      if (seen.has(file) || (only && !only.has(file)) || !syntax || syntax === "hash") continue;
       seen.add(file);
       const text = ctx.text(file);
       if (text === undefined) continue;
@@ -167,7 +167,7 @@ function statementEnd(text: string, mask: Uint8Array, from: number): number {
 
 /** The flags whose literal (quoted) or qualified name (in code) occurs in `body`. */
 function flagsIn(body: string, flags: FlagRef[], syntax: CommentSyntax): string[] {
-  const python = syntax === "hash";
+  const python = syntax === "python";
   const mask = computeLexicalMask(body, syntax);
   return flags
     .filter(({ flag, aliases }) => {

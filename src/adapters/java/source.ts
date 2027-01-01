@@ -17,7 +17,7 @@ export interface JavaSource {
 }
 
 export function javaSource(text: string): JavaSource {
-  const mask = computeLexicalMask(text, "slash");
+  const mask = computeLexicalMask(text, "java");
   const code = mask.map((c) => (c === LEX_CODE ? 1 : 0));
   let plain = "";
   for (let i = 0; i < text.length; i++) plain += code[i] || text[i] === "\n" ? text[i] : " ";

@@ -47,7 +47,7 @@ export function stringLiterals(text: string, syntax: CommentSyntax = "slash"): L
     // The lexer leaves a lone `$` (C# `$"..."`) outside the string.
     // Python's `f` prefix stays outside the string too.
     const formatted =
-      syntax === "hash" && /(?<!\w)(?:[rR]?[fF]|[fF][rR])$/.test(text.slice(Math.max(0, start - 3), start));
+      syntax === "python" && /(?<!\w)(?:[rR]?[fF]|[fF][rR])$/.test(text.slice(Math.max(0, start - 3), start));
     const interpolated = formatted || m[1].includes("$") || text[start - 1] === "$" || m[2] === "`";
     const value = m[3];
     if (interpolated && /\{|\$\{/.test(value)) continue;

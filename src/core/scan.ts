@@ -120,8 +120,19 @@ export function isTestPath(relativePath: string): boolean {
   );
 }
 
-/** How a language writes comments: `//` and `/* *\/`, or `#`. `go` is `slash` with raw backtick strings. */
-export type CommentSyntax = "slash" | "hash" | "go";
+/**
+ * How a language writes comments and strings. `slash` has `//` and block
+ * comments, `hash` has `#`. Where strings differ: `go` is slash with raw
+ * backtick strings, `java` slash with escapes in `"""` text blocks, `python`
+ * hash with escapes in triple-quoted strings.
+ */
+export type CommentSyntax = "slash" | "hash" | "go" | "java" | "python";
+
+const LANGUAGE_SYNTAX = new Map<string, CommentSyntax>([
+  [".go", "go"],
+  [".java", "java"],
+  [".py", "python"],
+]);
 
 const SLASH_COMMENT_EXTENSIONS = new Set([
   ".cs",
@@ -180,7 +191,8 @@ function fileName(file: string): { ext: string; isEnv: boolean } {
 export function commentSyntax(file: string): CommentSyntax | undefined {
   const { ext, isEnv } = fileName(file);
   if (isEnv) return "hash";
-  if (ext === ".go") return "go";
+  const own = LANGUAGE_SYNTAX.get(ext);
+  if (own) return own;
   if (SLASH_COMMENT_EXTENSIONS.has(ext)) return "slash";
   if (HASH_COMMENT_EXTENSIONS.has(ext)) return "hash";
   return undefined;
@@ -197,41 +209,51 @@ export const LEX_CODE = 0;
 export const LEX_COMMENT = 1;
 export const LEX_STRING = 2;
 
+/** Where `quotes` next close a string from `from` on, not counting a quote after a backslash; -1 when they don't. */
+function unescaped(text: string, quotes: string, from: number): number {
+  for (let i = from; i < text.length; i++) {
+    if (text[i] === "\\") i++;
+    else if (text.startsWith(quotes, i)) return i;
+  }
+  return -1;
+}
+
 /**
  * Classify every character as code, comment or string (quotes included), for
- * `//`-style or `#`-style languages. `'`, `"` and `` ` `` open strings that end
+ * the {@link CommentSyntax} of a language. `'`, `"` and `` ` `` open strings that end
  * at the line's end (only backtick strings span lines), so a quote the lexer
  * misreads (a regex literal such as `/"/`) mislabels one line, not the rest of
- * the file. Multi-line strings: in `#` languages `"""` and `'''` (Python); in
- * `//` languages C# raw `"""` strings and verbatim `@"..."` strings, where
- * `""` is an escaped quote.
+ * the file. A backslash escapes, except in Go's backtick strings. Multi-line
+ * strings: in `#` languages `"""` and `'''`; in `//` languages `"""` (C# raw
+ * strings, which have no escapes, and Java text blocks, which do) and C#
+ * verbatim `@"..."` strings, where `""` is an escaped quote.
  */
 export function computeLexicalMask(text: string, syntax: CommentSyntax): Uint8Array {
   const mask = new Uint8Array(text.length);
   const fill = (from: number, to: number, cls: number) => mask.fill(cls, from, Math.min(to, text.length));
+  const hash = syntax === "hash" || syntax === "python";
   let i = 0;
   while (i < text.length) {
     const c = text[i];
     const next = text[i + 1];
-    if ((syntax !== "hash" && c === "/" && next === "/") || (syntax === "hash" && c === "#")) {
+    if ((!hash && c === "/" && next === "/") || (hash && c === "#")) {
       const end = text.indexOf("\n", i);
       const stop = end === -1 ? text.length : end;
       fill(i, stop, LEX_COMMENT);
       i = stop;
-    } else if (syntax !== "hash" && c === "/" && next === "*") {
+    } else if (!hash && c === "/" && next === "*") {
       const end = text.indexOf("*/", i + 2);
       const stop = end === -1 ? text.length : end + 2;
       fill(i, stop, LEX_COMMENT);
       i = stop;
-    } else if (text.startsWith('"""', i) || (syntax === "hash" && text.startsWith("'''", i))) {
-      const end = text.indexOf(text.slice(i, i + 3), i + 3);
+    } else if (text.startsWith('"""', i) || (hash && text.startsWith("'''", i))) {
+      const quotes = text.slice(i, i + 3);
+      const end =
+        syntax === "java" || syntax === "python" ? unescaped(text, quotes, i + 3) : text.indexOf(quotes, i + 3);
       const stop = end === -1 ? text.length : end + 3;
       fill(i, stop, LEX_STRING);
       i = stop;
-    } else if (
-      syntax !== "hash" &&
-      (text.startsWith('@"', i) || text.startsWith('$@"', i) || text.startsWith('@$"', i))
-    ) {
+    } else if (!hash && (text.startsWith('@"', i) || text.startsWith('$@"', i) || text.startsWith('@$"', i))) {
       const start = i;
       i = text.indexOf('"', i) + 1;
       while (i < text.length && !(text[i] === '"' && text[i + 1] !== '"')) i += text[i] === '"' ? 2 : 1;
@@ -240,7 +262,6 @@ export function computeLexicalMask(text: string, syntax: CommentSyntax): Uint8Ar
     } else if (c === '"' || c === "'" || c === "`") {
       mask[i++] = LEX_STRING;
       while (i < text.length && text[i] !== c && (c === "`" || text[i] !== "\n")) {
-        // Go's backtick strings are raw: a backslash there is just a backslash.
         if (text[i] === "\\" && !(c === "`" && syntax === "go")) mask[i++] = LEX_STRING;
         if (i < text.length) mask[i++] = LEX_STRING;
       }

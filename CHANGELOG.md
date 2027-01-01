@@ -15,6 +15,8 @@ contain breaking changes.
   skipped from JUnit results.
 - Go: a backslash at the end of a raw string (`` `\` ``) no longer hides the
   code after it from `list`, `baseline` and `verify`.
+- Python and Java: an escaped `\"""` no longer ends a triple-quoted string or
+  a text block, which read the text after it as code and the code as text.
 
 ## [1.5.0] - 2027-01-01
 

@@ -76,6 +76,28 @@ describe("computeLexicalMask by language", () => {
   it("keeps the escapes of a JavaScript template literal", () => {
     expect(at("a.ts", "const s = `a\\` // b`;", "// b")).toBe(LEX_STRING);
   });
+
+  it.each(["a.py", "A.java"])("doesn't close a triple-quoted string at an escaped quote (%s)", (file) => {
+    const text = 's = """a \\""" still\n""";\ncall()';
+    expect(at(file, text, "still")).toBe(LEX_STRING);
+    expect(at(file, text, "call")).toBe(LEX_CODE);
+    const doubled = 's = """a \\\\""";\ncall()';
+    expect(at(file, doubled, "call")).toBe(LEX_CODE);
+  });
+
+  it("reads the same for Python's single quotes and raw strings", () => {
+    expect(at("a.py", "s = '''a \\''' still\n'''\ncall()", "still")).toBe(LEX_STRING);
+    expect(at("a.py", 's = r"""a \\""" still\n"""\ncall()', "still")).toBe(LEX_STRING);
+  });
+
+  it.each([
+    ["A.cs", 'var s = """a \\""";\nGo();'],
+    ["A.cs", 'var s = """"\n\\"""";\nGo();'],
+    ["A.kt", 'val s = """a \\"""\nGo()'],
+    ["a.toml", "s = '''C:\\'''\nGo = 1"],
+  ])("keeps a backslash literal where the language has no escape (%s)", (file, text) => {
+    expect(at(file, text, "Go")).toBe(LEX_CODE);
+  });
 });
 
 describe("discoverInText after a Go raw string", () => {
