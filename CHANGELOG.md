@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 says what a minor release won't break. Before 1.0, a minor version could
 contain breaking changes.
 
+## Unreleased
+
+### Fixed
+
+- A passing test that prints `<error>`, `<failure>` or `<skipped>` (in CDATA,
+  `<system-out>`, `<system-err>` or a comment) is no longer read as failed or
+  skipped from JUnit results.
+
 ## [1.5.0] - 2027-01-01
 
 ### Added
