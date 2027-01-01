@@ -24,6 +24,8 @@ contain breaking changes.
   TRX file and left unread.
 - A Python uv workspace member without its own type checker or pytest settings
   gets them from the workspace root, not no build and test commands.
+- `leftovers` now reads the `.json` files of `typescript`, `go`, `java` and
+  `python` projects: a flag left as a key or a value in `flags.json` passed.
 
 ## [1.5.0] - 2027-01-01
 

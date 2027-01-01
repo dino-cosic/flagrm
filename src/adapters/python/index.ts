@@ -148,6 +148,7 @@ function buildGaps(command: string | undefined, ctx: ProjectContext): BuildGap[]
 
 export const pythonAdapter: Adapter = {
   id: "python",
+  searchesJson: true,
   defaultGlobs: GLOBS,
   ignoreGlobs: IGNORE,
   detect,

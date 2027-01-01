@@ -3,6 +3,7 @@
  * left anywhere in the projects. Code and config fail; comments warn.
  */
 
+import type { ProjectContext } from "../adapter.js";
 import { FEATURE_MANAGEMENT_SECTION } from "../discover.js";
 import { camelKey } from "../flag-words.js";
 import { discoverCandidates } from "../inventory.js";
@@ -24,6 +25,8 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
   const byKind = (kind: string) => v.baseline.names.filter((n) => n.kind === kind).map((n) => n.name);
   const literals = byKind("literal");
   const contexts = v.projects.map((p) => p.ctx);
+  const readsJson = new Set(v.projects.filter((p) => p.adapter.searchesJson).map((p) => p.ctx));
+  const json = (ctx: ProjectContext) => readsJson.has(ctx);
   const findings: CheckFinding[] = [];
   const seen = new Set<string>();
   const add = (f: CheckFinding) => {
@@ -33,7 +36,7 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
     findings.push(f);
   };
 
-  for (const m of findMentions(contexts, literals, byKind("alias"), { comments: true })) {
+  for (const m of findMentions(contexts, literals, byKind("alias"), { comments: true, json })) {
     add({
       severity: m.inComment ? "warn" : "fail",
       project: m.project,
@@ -53,6 +56,7 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
       // And under the other spellings the projects' adapters know.
       ...v.projects.flatMap(({ adapter }) => adapter.configKeys?.(name) ?? []),
     ]),
+    json,
   );
   // A local, parameter or field the flag's value travelled through is only checked in its own file.
   const scopes = new Map<string, Set<string> | "everywhere">();

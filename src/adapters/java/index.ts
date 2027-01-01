@@ -122,6 +122,7 @@ function springSpellings(flag: string): string[] {
 
 export const javaAdapter: Adapter = {
   id: "java",
+  searchesJson: true,
   defaultGlobs: JAVA_GLOBS,
   ignoreGlobs: SOURCE_IGNORE_GLOBS,
   // Each topmost `pom.xml`, then the Gradle builds that no Maven project holds and that aren't only Android's.

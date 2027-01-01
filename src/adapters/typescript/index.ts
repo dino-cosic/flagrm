@@ -24,6 +24,7 @@ const TYPESCRIPT_GLOBS = [
 
 export const typescriptAdapter: Adapter = {
   id: "typescript",
+  searchesJson: true,
   defaultGlobs: TYPESCRIPT_GLOBS,
   // Source often lives in `bin`; these folders hold built copies of it.
   ignoreGlobs: [

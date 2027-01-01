@@ -3,6 +3,7 @@ import type { ProjectContext } from "./adapter.js";
 import {
   commentMaskFor,
   commentSyntax,
+  computeCommentMask,
   computeLexicalMask,
   escapeRegExp,
   isKeyValueConfig,
@@ -28,6 +29,14 @@ export interface Mention {
   snippet: string;
 }
 
+/** `.json` files that a package manager or compiler owns: nothing in them configures a flag. */
+const TOOL_JSON = /^(?:package|npm-shrinkwrap|composer|packages\.lock|[\w.-]*-lock|(?:ts|js)config[\w.-]*)\.json$/i;
+
+/** Which projects have their `.json` files searched (`Adapter.searchesJson`). */
+export type SearchesJson = (ctx: ProjectContext) => boolean;
+
+const isSearchedJson = (file: string) => file.endsWith(".json") && !TOOL_JSON.test(path.basename(file));
+
 /**
  * Find, in one pass per file, every string literal equal to one of
  * `literals` and every qualified name in `aliases` (`FLAGS.newCheckout`,
@@ -35,14 +44,16 @@ export interface Mention {
  * call of something else with the same name, never a use of a constant.
  * Comments and config (`.json`) files are skipped; with `comments: true`,
  * aliases inside comments (`<see cref="FeatureFlags.NewCheckout"/>`) are
- * returned too, marked `inComment`. A file shared by two projects is reported
+ * returned too, marked `inComment`. With `json`, the `.json` files of those
+ * projects are read too, as YAML is, and with `comments` a literal in one of
+ * their comments counts as a comment mention. A file shared by two projects is reported
  * once, for the first.
  */
 export function findMentions(
   projects: ProjectContext[],
   literals: string[],
   aliases: string[],
-  options: { comments?: boolean } = {},
+  options: { comments?: boolean; json?: SearchesJson } = {},
 ): Mention[] {
   const alternation = (keys: string[], toPattern: (key: string) => string) =>
     [...new Set(keys)]
@@ -65,7 +76,8 @@ export function findMentions(
   const seen = new Set<string>();
   for (const ctx of projects) {
     for (const file of ctx.files) {
-      if (seen.has(file) || file.endsWith(".json")) continue;
+      const json = file.endsWith(".json");
+      if (seen.has(file) || (json && !(options.json?.(ctx) && isSearchedJson(file)))) continue;
       seen.add(file);
       const text = ctx.text(file);
       if (text === undefined) continue;
@@ -73,12 +85,13 @@ export function findMentions(
       if (!pattern.test(text)) continue;
       pattern.lastIndex = 0; // matchAll starts from the regex's lastIndex
       const source = new SourceText(file, text);
-      const mask = commentMaskFor(file, text);
+      // JSON with comments (`//`, `/* */`) is read by many tools.
+      const mask = json ? computeCommentMask(text) : commentMaskFor(file, text);
       const isTest = isTestPath(path.relative(ctx.root, file));
       for (const m of text.matchAll(pattern)) {
         const literal = literalGroup > 0 ? m[literalGroup] : undefined;
         const inComment = mask !== null && mask[m.index] === 0;
-        if (inComment && (!options.comments || literal !== undefined)) continue;
+        if (inComment && (!options.comments || (literal !== undefined && !json))) continue;
         mentions.push({
           project: ctx.name,
           file,
@@ -123,12 +136,13 @@ const CONFIG_KEY_TAIL = /^[ \t]*(?::(?=\s|$)|=(?!=))/;
  * environment variables, `FeatureManagement:NewCheckout` keys), matched in the
  * same pass: ignoring case, as .NET configuration does, inside strings and
  * `launchSettings.json` too, and before a deeper `__Section`. Other `.json`
- * files are never read.
+ * files are only read for these paths, and only in the projects `json` picks.
  */
 export function findIdentifiers(
   projects: ProjectContext[],
   names: string[],
   configPaths: string[] = [],
+  searchesJson?: SearchesJson,
 ): IdentifierHit[] {
   const alternation = (list: string[], toPattern: (name: string) => string) =>
     [...new Set(list)]
@@ -147,9 +161,9 @@ export function findIdentifiers(
   for (const ctx of projects) {
     for (const file of ctx.files) {
       const json = file.endsWith(".json");
-      // Of the `.json` files, only launchSettings.json sets environment variables.
-      if (seen.has(file) || (json && (configPaths.length === 0 || path.basename(file) !== "launchSettings.json")))
-        continue;
+      // Elsewhere, of the `.json` files only launchSettings.json sets environment variables.
+      const searched = json && searchesJson?.(ctx) && isSearchedJson(file);
+      if (seen.has(file) || (json && (configPaths.length === 0 || !(searched || isLaunchSettings(file))))) continue;
       seen.add(file);
       const text = ctx.text(file);
       if (text === undefined) continue;
@@ -157,7 +171,7 @@ export function findIdentifiers(
       if (!pattern.test(text)) continue;
       pattern.lastIndex = 0;
       const keyValue = isKeyValueConfig(file);
-      const syntax = commentSyntax(file);
+      const syntax = searched && !isLaunchSettings(file) ? "slash" : commentSyntax(file);
       const mask = syntax ? computeLexicalMask(text, syntax) : null;
       const source = new SourceText(file, text);
       for (const m of text.matchAll(pattern)) {
@@ -181,6 +195,8 @@ export function findIdentifiers(
   }
   return hits;
 }
+
+const isLaunchSettings = (file: string) => path.basename(file) === "launchSettings.json";
 
 /** `name` as a regex source that matches it in any letter case (`[fF][eE]...`). */
 function caseInsensitivePattern(name: string): string {

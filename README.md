@@ -175,7 +175,11 @@ compiler cannot see: config files, templates, comments and wrappers.
 - **`leftovers`**: a mention in a comment is a warning, and so is a test that
   checks text the removal deleted from the code (a test of the OFF path that
   never names the flag), or deleted text whose replacement on the same line no
-  test checks (lost ON coverage).
+  test checks (lost ON coverage). In `typescript`, `go`, `java` and `python`
+  projects, `.json` files are read as YAML is: a key or a whole string that is
+  the flag fails. Not read for this: `package.json`, `composer.json`,
+  `tsconfig*.json`, `jsconfig*.json` and `*-lock.json`, `npm-shrinkwrap.json`,
+  `packages.lock.json`, nor files in ignored folders.
 - **`dead-code`**: a method, property, field or type the removal left named
   only where it is declared is a warning (compilers don't report public
   members).

@@ -56,6 +56,8 @@ export interface Adapter {
   buildGaps?(command: string | undefined, ctx: ProjectContext): BuildGap[];
   /** How to get test results, for `doctor`; `dirs.fromProject` and `dirs.fromConfig` name the results directory. */
   resultsHint?(ctx: ProjectContext, dirs: { fromProject: string; fromConfig: string; root: string }): string;
+  /** `leftovers` reads the project's `.json` files for the flag, except those a tool owns. */
+  searchesJson?: boolean;
   /** The command's log names every test, so `testResults` isn't needed. */
   logNamesTests?(command: string): boolean;
   /**
