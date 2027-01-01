@@ -181,12 +181,93 @@ describe("python detection", () => {
     expect(detected()).toEqual(["python ."]);
   });
 
-  it("takes the flat app at the root, around a service with its own manifest", () => {
+  const service = (dir: string) => {
+    write(`${dir}/pyproject.toml`, "[project]\n");
+    write(`${dir}/main.py`);
+    write(`${dir}/tests/test_main.py`);
+  };
+
+  it.each(["common/util.py", "app/main.py"])("keeps the services beside a root that counts only through %s", (file) => {
     write("pyproject.toml", "[project]\n");
+    write(file);
+    service("api");
+    service("services/jobs");
+    expect(detected()).toEqual(["python .", "python api", "python services/jobs"]);
+  });
+
+  it.each(["app.py", "src/shop/cart.py", "shop/__init__.py"])(
+    "takes every service into a root with %s, as before",
+    (file) => {
+      write("pyproject.toml", "[project]\n");
+      write(file);
+      write("common/util.py");
+      service("api");
+      expect(detected()).toEqual(["python ."]);
+    },
+  );
+
+  it.each(["benchmarks/bench.py", "benchmark/b.py", "notebooks/explore.py", "notebook/n.py", "deploy/release.py"])(
+    "takes no root project from %s",
+    (file) => {
+      write("pyproject.toml", "[project]\n");
+      write(file);
+      service("api");
+      service("jobs");
+      expect(detected()).toEqual(["python api", "python jobs"]);
+    },
+  );
+
+  it.each([
+    ["Pipfile", "[packages]\n"],
+    ["pyproject.toml", '[dependency-groups]\ndev = ["pytest"]\n'],
+    ["pyproject.toml", "[tool.pdm]\n"],
+    ["pyproject.toml", "[tool.pdm.dev-dependencies]\n"],
+  ])("takes the flat app below %s (%j)", (marker, text) => {
+    write(marker, text);
     write("app/main.py");
-    write("api/pyproject.toml");
-    write("api/main.py");
     expect(detected()).toEqual(["python ."]);
+  });
+
+  it("takes a Pipfile with code beside it", () => {
+    write("Pipfile");
+    write("app.py");
+    expect(detectProjects(tmp).map((p) => p.marker)).toEqual(["Pipfile"]);
+  });
+
+  it("takes a Django project marked only by manage.py", () => {
+    write("requirements/base.txt", "django\n");
+    write("manage.py");
+    write("shop/views.py");
+    expect(detectProjects(tmp).map((p) => `${p.path} ${p.marker}`)).toEqual([". manage.py"]);
+  });
+
+  it.each(["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"])(
+    "names %s, not Pipfile or manage.py, as the marker beside them",
+    (marker) => {
+      write(marker);
+      write("Pipfile");
+      write("manage.py");
+      expect(detectProjects(tmp).map((p) => p.marker)).toEqual([marker]);
+    },
+  );
+
+  it("changes nothing for a manifest of only tool settings beside manage.py or a Pipfile", () => {
+    write("pyproject.toml", "[tool.ruff]\n");
+    write("Pipfile");
+    write("app/main.py");
+    expect(detected()).toEqual([]);
+  });
+
+  it.each(["Pipfile", "manage.py"])("keeps a service beside a root marked only by %s", (marker) => {
+    write(marker);
+    write("app.py");
+    service("api");
+    expect(detected()).toEqual(["python .", "python api"]);
+  });
+
+  it.each(["tools", "examples"])("takes no project marked only by manage.py in %s/", (folder) => {
+    write(`${folder}/demo/manage.py`);
+    expect(detected()).toEqual([]);
   });
 
   it("doesn't count a folder that is a project of its own", () => {

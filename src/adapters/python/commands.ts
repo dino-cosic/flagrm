@@ -60,13 +60,17 @@ function hasSection(root: string, file: string, name: string): boolean {
 
 /**
  * Whether the manifest describes a project of its own, not only tool settings:
- * `[project]`, `[build-system]` or Poetry in `pyproject.toml`, `[metadata]` or
- * `[options]` in `setup.cfg`, a requirement in `requirements.txt`, any `setup.py`.
+ * `[project]`, `[build-system]`, `[dependency-groups]`, Poetry or PDM in
+ * `pyproject.toml`, `[metadata]` or `[options]` in `setup.cfg`, a requirement in
+ * `requirements.txt`, any `setup.py`, `Pipfile` or `manage.py`.
  */
 export function declaresPythonProject(root: string, file: string): boolean {
-  if (file === "setup.py") return true;
+  if (file === "setup.py" || file === "Pipfile" || file === "manage.py") return true;
   if (file === "requirements.txt") return /^[ \t]*[^#\s]/m.test(read(root, file) ?? "");
-  const names = file === "setup.cfg" ? ["metadata", "options"] : ["project", "build-system", "tool.poetry"];
+  const names =
+    file === "setup.cfg"
+      ? ["metadata", "options"]
+      : ["project", "build-system", "dependency-groups", "tool.poetry", "tool.pdm"];
   return names.some((name) => hasSection(root, file, name));
 }
 

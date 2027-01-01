@@ -503,13 +503,18 @@ between removals: the two name tests differently.
 
 `init` writes a `python` project for the topmost `pyproject.toml`, `setup.py`,
 `setup.cfg` or `requirements.txt` with Python code beside it, in `src/` or in a
-package below. Code in another folder one level down (`app/main.py`) counts too
-when the file declares a project (`[project]`, `[build-system]` or Poetry,
-`[metadata]` or `[options]`, or a requirement), not only tool settings. Tests
-and folders such as `docs`, `examples`, `scripts`, `tools`, `migrations` or
-`venv` don't count on that level, nor does a folder with a manifest and code of
-its own, so services side by side stay separate projects. Otherwise the upper
-project also takes the ones below it.
+package below. A `Pipfile` or `manage.py` counts the same in a folder without one
+of these.
+
+Code in another folder one level down (`app/main.py`) counts too when the file
+declares a project (`[project]`, `[build-system]`, `[dependency-groups]`, Poetry
+or PDM, `[metadata]` or `[options]`, a requirement, or a `Pipfile`), not only
+tool settings. Tests and folders such as `docs`, `examples`, `scripts`, `tools`,
+`notebooks`, `migrations` or `venv` don't count, nor does a folder that is a
+project of its own. A project found this way, or by its `Pipfile` or
+`manage.py`, doesn't take in a project below it that has one of the first four
+files with code beside it: that one stays beside it, unless it is in one of the
+folders just named.
 
 - **Commands** run through the project's environment: `uv run --frozen`,
   `poetry run`, `pipenv run`, the `.venv` or `venv` Python, else `python3 -m`
@@ -533,6 +538,8 @@ Known limits:
 - A flag passed on as a parameter is not followed, nor is one read more than
   500 characters into its statement.
 - Django's own test runner needs a `test` command of your own.
+- `init` doesn't find code that is only two folders down, in `scripts/`, `tools/`
+  or a test folder such as `ab_tests/`: add such a project by hand.
 
 ### LaunchDarkly
 

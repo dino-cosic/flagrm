@@ -29,14 +29,19 @@ const IGNORE = [
   "**/{poetry,uv,Pipfile}.lock",
 ];
 
-const MANIFESTS = "**/{pyproject.toml,setup.py,setup.cfg,requirements.txt}";
+const MANIFESTS = "**/{pyproject.toml,setup.py,setup.cfg,requirements.txt,Pipfile,manage.py}";
+/** Manifests that only count in a folder without another one; `manage.py` only without a `Pipfile` too. */
+const FALLBACKS = ["Pipfile", "manage.py"];
 const VENDORED = /(?:^|\/)(?:venv|site-packages|vendor)\//;
 
 /** Folders whose code alone doesn't make a project of the manifest above them. */
 const NOT_AN_APP = new Set(
-  "test tests doc docs example examples script scripts tool tools migration migrations alembic bin build ci env venv".split(
-    " ",
-  ),
+  [
+    "test tests doc docs example examples script scripts tool tools migration migrations alembic",
+    "benchmark benchmarks notebook notebooks deploy bin build ci env venv",
+  ]
+    .join(" ")
+    .split(" "),
 );
 
 /** What the Python files in and below a manifest's folder say about it. */
@@ -60,27 +65,57 @@ function codeIn(dir: string): Code {
   return { here, flat };
 }
 
+const dirOf = (file: string) => path.posix.dirname(file);
+const inExcluded = (dir: string) => dir.split("/").some((folder) => NOT_AN_APP.has(folder));
+const isBelow = (dir: string, parent: string) => (parent === "." ? dir !== "." : dir.startsWith(`${parent}/`));
+
+/** The manifests that count: in a folder with a usual one, a `Pipfile` or `manage.py` changes nothing. */
+function manifestsIn(files: string[]): string[] {
+  const rank = (file: string) => FALLBACKS.indexOf(path.posix.basename(file));
+  const best = new Map<string, number>();
+  for (const file of files) best.set(dirOf(file), Math.min(best.get(dirOf(file)) ?? FALLBACKS.length, rank(file)));
+  return files.filter((file) => rank(file) === best.get(dirOf(file)));
+}
+
 /**
  * The topmost manifest of each tree that has code; one with only tool settings has none.
- * A flat layout counts for a manifest that declares a project, when one of its
- * folders isn't a project of its own: a project found below it doesn't hide it.
+ *
+ * A usual manifest (not a `Pipfile` or `manage.py`) with code beside it, in
+ * `src/` or in a package takes in every project below it. Every other project
+ * stands beside the ones found that way below it, unless they are in a folder
+ * such as `docs`: otherwise their tests would no longer run. That is a project
+ * marked by a `Pipfile` or `manage.py`, and one with a flat layout: a manifest
+ * that declares a project, with a folder that isn't a project of its own.
  */
 function detect({ cwd, find }: DetectInput): FoundProject[] {
-  const manifests = find(MANIFESTS).filter((file) => !VENDORED.test(file));
-  const dirOf = (file: string) => path.posix.dirname(file);
+  const manifests = manifestsIn(find(MANIFESTS).filter((file) => !VENDORED.test(file)));
+  const isFallback = (file: string) => FALLBACKS.includes(path.posix.basename(file));
   // Each folder is read once, however many manifests it has.
   const code = new Map([...new Set(manifests.map(dirOf))].map((dir) => [dir, codeIn(path.join(cwd, dir))]));
-  const projects = new Set([...code].filter(([, { here }]) => here).map(([dir]) => dir));
+  const here = (file: string) => (code.get(dirOf(file)) as Code).here;
+  const usual = manifests.filter((file) => here(file) && !isFallback(file));
+  const usualDirs = new Set(usual.map(dirOf));
   const isFlat = (file: string) => {
     const dir = dirOf(file);
     return (
-      !dir.split("/").some((folder) => NOT_AN_APP.has(folder)) &&
-      (code.get(dir) as Code).flat.some((folder) => !projects.has(path.posix.join(dir, folder))) &&
+      (code.get(dir) as Code).flat.some((folder) => !usualDirs.has(path.posix.join(dir, folder))) &&
       declaresPythonProject(path.join(cwd, dir), path.posix.basename(file))
     );
   };
-  const markers = manifests.filter((file) => projects.has(dirOf(file)) || isFlat(file));
-  return topmost(markers).map((marker) => ({ path: dirOf(marker), marker }));
+  const own = topmost(usual);
+  const others = manifests.filter(
+    (file) =>
+      !usualDirs.has(dirOf(file)) && !inExcluded(dirOf(file)) && ((isFallback(file) && here(file)) || isFlat(file)),
+  );
+  const added = topmost(others).filter((file) => !own.some((kept) => isBelow(dirOf(file), dirOf(kept))));
+  const kept = own.filter(
+    (file) => !(inExcluded(dirOf(file)) && added.some((root) => isBelow(dirOf(file), dirOf(root)))),
+  );
+  // Upper folders first, as `topmost` orders them.
+  const depth = (file: string) => file.split("/").length;
+  return [...kept, ...added]
+    .sort((a, b) => depth(a) - depth(b) || a.localeCompare(b))
+    .map((marker) => ({ path: dirOf(marker), marker }));
 }
 
 /** Where pytest writes its results, and the option that asks it to. */
