@@ -68,7 +68,7 @@ describe("go-service fixture", () => {
     run.write("flagrm.config.yaml", `${config}\ninclude: ["static/**/*.js", "**/*.{ini,properties}"]\n`);
     const report = await run.verify(["build", "tests"]);
     expect(status(report).leftovers).toBe("fail");
-    expect(findings(report, "leftovers").join()).toContain(rel);
+    expect(findings(report, "leftovers").join()).toContain(path.join(rel));
   });
 
   it("warns about a function the removal left without references", async () => {
