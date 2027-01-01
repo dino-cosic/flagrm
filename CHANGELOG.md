@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 says what a minor release won't break. Before 1.0, a minor version could
 contain breaking changes.
 
+## Unreleased
+
+### Added
+
+- `adapter: java` for Maven and Gradle projects, Spring included: default
+  build and test commands, flags in enums, `@ConditionalOnProperty`,
+  `@ConditionalOnBooleanProperty`, `@Value` and `application*`/`bootstrap*`
+  files, Spring's other spellings of a flag in `leftovers`, and the value
+  followed through Java code. `javac` reports no unused code, so `dead-code`
+  says `skipped`. The README lists the limits.
+
 ## [1.3.0] - 2027-01-01
 
 ### Added
@@ -16,12 +27,6 @@ contain breaking changes.
   (`const { newCheckout } = useFlags()`), matches them to `new-checkout` of any
   project, follows them into hooks and component props, and checks JavaScript
   and JSX for unused code. See the README's "React and Node".
-- `adapter: java` for Maven and Gradle projects, Spring included: default
-  build and test commands, flags in enums, `@ConditionalOnProperty`,
-  `@ConditionalOnBooleanProperty`, `@Value` and `application*`/`bootstrap*`
-  files, Spring's other spellings of a flag in `leftovers`, and the value
-  followed through Java code. `javac` reports no unused code, so `dead-code`
-  says `skipped`. The README lists the limits.
 
 ## [1.2.0] - 2027-01-01
 
