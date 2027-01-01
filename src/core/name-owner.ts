@@ -15,12 +15,13 @@
 import path from "node:path";
 import type { FlagRef, Workspace } from "./adapter.js";
 import { UsageError } from "./errors.js";
-import { buildInventory } from "./inventory.js";
+import { buildInventory, keysOfConstant } from "./inventory.js";
+import { baselinePath } from "./paths.js";
 import { blockEnd, lineContaining, type PythonLine, pythonLines } from "./python-lines.js";
 import { type CommentSyntax, commentSyntax, computeLexicalMask, escapeRegExp, LEX_CODE, LEX_STRING } from "./scan.js";
 import { SourceText } from "./source-text.js";
-import type { RecordedName } from "./types.js";
-import { relativePath } from "./util.js";
+import type { Baseline, RecordedName } from "./types.js";
+import { readJson, relativePath } from "./util.js";
 
 export interface NameRead {
   /** Absolute file path of the declaration or assignment. */
@@ -194,7 +195,10 @@ export async function assertOwnNames(
   names: RecordedName[],
 ): Promise<void> {
   if (names.length === 0) return;
-  const inventory = (await buildInventory(projects)).flags;
+  const { flags: inventory, candidates } = await buildInventory(projects);
+  // `flag` may be the name of the constant that declares the key, which the baseline keeps once the constant is gone.
+  const recorded = readJson<Partial<Baseline>>(baselinePath(root, flag))?.key;
+  const own = [flag, ...keysOfConstant(candidates, flag), ...(recorded ? [recorded] : [])];
   // A renamed import of the flag's registry (`AppFeatureFlags.X`) reads it as much as the definition does.
   const refs: FlagRef[] = inventory.map((e) => ({
     flag: e.flag,
@@ -205,7 +209,7 @@ export async function assertOwnNames(
     const entries = names.filter((n) => n.name === name);
     const files = entries.every((n) => n.file) ? entries.map((n) => path.resolve(root, n.file as string)) : undefined;
     const sites = nameReads(projects, name, files, refs);
-    if (sites.some((s) => s.flags.includes(flag))) continue;
+    if (sites.some((s) => s.flags.some((f) => own.includes(f)))) continue;
     const foreign = sites.find((s) => s.flags.length > 0);
     if (!foreign) continue;
     throw new UsageError(

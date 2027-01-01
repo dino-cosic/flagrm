@@ -474,7 +474,8 @@ placeholders, and boolean settings of `application*` and `bootstrap*` files
 under a `features`, `feature-flags` or `toggles` section. An enum constant with
 a key (`NEW_CHECKOUT("new-checkout")`) is the flag `new-checkout`: of several
 strings, the one with the words of the constant's name; a string that several
-constants share is not a key.
+constants share is not a key. `baseline` also takes the constant's name and then
+checks the constant and the key.
 For a flag without a section of its own, `leftovers` also fails on a setting
 such as `features.newCheckout` in those files, unless code reads that whole key
 as another flag.
@@ -494,7 +495,11 @@ Known limits:
 - `env.getProperty("features.newCheckout")` and other code that reads the
   camelCase spelling is not seen, unless it is one of the flag checks above.
 - In nested YAML, keys outside the sections above are neither listed nor
-  reported as leftovers.
+  reported as leftovers, unless the key is itself the flag.
+- A key that is the flag itself fails wherever it is, such as `new-checkout`
+  under `billing:`, even when code reads `billing.new-checkout` as another flag.
+  So does a JSON string that is just the flag, which is likelier for a one-word
+  key such as `dark`. Put such files under `exclude`.
 - `@ConfigurationProperties` fields and their getters are not followed.
 - Kotlin sources are only searched for leftovers.
 - Android builds need `adapter: generic`: the default commands are not made for

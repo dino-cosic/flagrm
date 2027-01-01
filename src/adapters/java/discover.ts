@@ -90,8 +90,10 @@ function enumFlags(text: string, file: string, project: string): FlagCandidate[]
     const uses = new Map<string, number>();
     for (const { key } of constants) if (key) uses.set(key, (uses.get(key) ?? 0) + 1);
     for (const { name, key, index } of constants) {
+      const keyed = key !== undefined && key !== name && uses.get(key) === 1;
       out.push({
-        flag: key && uses.get(key) === 1 ? key : name,
+        flag: keyed ? key : name,
+        ...(keyed ? { constantName: name } : {}),
         project,
         source: "constant",
         file,

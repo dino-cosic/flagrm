@@ -6,7 +6,14 @@ import { buildInventory } from "../src/core/inventory.js";
 import { resolveProjects } from "../src/core/registry.js";
 import { LaunchDarklySource } from "../src/core/sources/launchdarkly.js";
 import type { SourceEnvironment, SourceFlag, SourceRead } from "../src/core/sources/types.js";
-import { closestNames, evaluateStale, matchKeys, needsHistory, UnknownFlagError } from "../src/core/stale.js";
+import {
+  closestNames,
+  currentNames,
+  evaluateStale,
+  matchKeys,
+  needsHistory,
+  UnknownFlagError,
+} from "../src/core/stale.js";
 
 const NOW = new Date(Date.UTC(2026, 9, 1));
 const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000).toISOString();
@@ -285,5 +292,26 @@ describe("evaluateStale — JSON shape", () => {
     });
     expect(Object.keys(report.flags[0])).toEqual(["key", "codeName", "environments", "verdict", "reasons"]);
     expect(JSON.stringify(report)).not.toContain("LD_API_TOKEN");
+  });
+});
+
+describe("currentNames", () => {
+  const candidate = (flag: string, constantName?: string) => ({
+    flag,
+    constantName,
+    project: "api",
+    source: "constant" as const,
+    file: "Feature.java",
+    line: 1,
+  });
+
+  it("reads a constant's name in the map and the flags as its key", () => {
+    const candidates = [candidate("nc_v2", "NEW_CHECKOUT"), candidate("a", "TWICE"), candidate("b", "TWICE")];
+    const current = currentNames(candidates);
+    expect(current("NEW_CHECKOUT")).toBe("nc_v2");
+    // Two flags, or a name that is a flag itself: left as written.
+    expect(current("TWICE")).toBe("TWICE");
+    expect(current("other")).toBe("other");
+    expect(currentNames([...candidates, candidate("NEW_CHECKOUT")])("NEW_CHECKOUT")).toBe("NEW_CHECKOUT");
   });
 });

@@ -11,7 +11,7 @@ import { type ChangeFilter, changeFilter } from "./change-filter.js";
 import { configSnapshot, projectCommands } from "./config-snapshot.js";
 import { UsageError } from "./errors.js";
 import { blobIds, changedFilesSince, gitState } from "./git.js";
-import { buildInventory } from "./inventory.js";
+import { buildInventory, discoverCandidates, keysOfConstant } from "./inventory.js";
 import { assertOwnNames } from "./name-owner.js";
 import { baselinePath, flagDir } from "./paths.js";
 import { baselineRuns } from "./run-cache.js";
@@ -21,6 +21,7 @@ import { baselineProblem, COMMIT_ID } from "./state-files.js";
 import {
   type Baseline,
   type CheckRun,
+  type FlagCandidate,
   type FlagFlowName,
   type GitState,
   JSON_SCHEMA_VERSION,
@@ -109,6 +110,8 @@ export async function takeBaseline(
     }
     return addNames(root, flag, added);
   }
+  // Before the checks run, which can take long.
+  constantKey(await discoverCandidates(projects), flag);
   const git = gitState(root);
   if (git.dirtyFiles?.length) git.dirtyHashes = blobIds(root, git.dirtyFiles);
   const runs = checks ? await baselineRuns(root, flag, projects, reuse) : undefined;
@@ -199,6 +202,7 @@ export function writeBaseline(
   const baseline: Baseline = {
     schemaVersion: JSON_SCHEMA_VERSION,
     flag,
+    ...(flow?.key ? { key: flow.key } : {}),
     createdAt: new Date().toISOString(),
     projects: projects.map(({ ctx }) => ({ name: ctx.name, adapter: ctx.project.adapter })),
     git,
@@ -224,20 +228,40 @@ export interface FlagDiscovery {
   /** Flow names too generic to record (`enabled`, `Plural`): the agent confirms them with `--name`. */
   suggestedNames: FlagFlowName[];
   parameterizedTests: ParameterizedTest[];
+  /** The flag's key, when the name asked for is its constant's. */
+  key?: string;
+}
+
+/** The key of the flag whose constant is named `flag`; a `UsageError` when constants of that name have several. */
+function constantKey(candidates: FlagCandidate[], flag: string): string | undefined {
+  const keys = keysOfConstant(candidates, flag);
+  if (keys.length > 1) {
+    throw new UsageError(
+      `${flag} is the constant of several flags: ${keys.join(", ")}. ` +
+        "Run `flagrm baseline <key>` with the key of the one you remove.",
+    );
+  }
+  return keys[0];
 }
 
 /**
  * The flag's names from discovery: the literal, then each definition's
  * qualified name, then the names its value travels through that contain one
- * of the flag's words, as wrappers.
+ * of the flag's words, as wrappers. Asked for by the name of the constant that
+ * declares its key, the flag's names are those of both.
  */
 export async function discoverFlag(projects: Workspace, flag: string): Promise<FlagDiscovery> {
-  const entry = (await buildInventory(projects)).flags.find((f) => f.flag === flag);
-  const flow = entry?.flow ?? [];
+  const inventory = await buildInventory(projects);
+  const declared = constantKey(inventory.candidates, flag);
+  const asked = declared === undefined ? [flag] : [flag, declared];
+  const entries = inventory.flags.filter((f) => asked.includes(f.flag));
+  const flow = entries.flatMap((e) => e.flow);
   const names = mergeNames(
-    [{ name: flag, kind: "literal", source: "discovery" }],
+    asked.map((name): RecordedName => ({ name, kind: "literal", source: "discovery" })),
     [
-      ...(entry?.definitions ?? []).map((d): RecordedName => ({ name: d.name, kind: "alias", source: "discovery" })),
+      ...entries
+        .flatMap((e) => e.definitions)
+        .map((d): RecordedName => ({ name: d.name, kind: "alias", source: "discovery" })),
       ...flow.filter((n) => n.record).flatMap((n) => flowNames(projects, n)),
     ],
   );
@@ -247,7 +271,8 @@ export async function discoverFlag(projects: Workspace, flag: string): Promise<F
     .filter((n) => !n.record && !recorded.has(key(flowNames(projects, n)[0])))
     .map(({ record: _record, ...name }) => name)
     .filter((n, i, all) => all.findIndex((m) => m.name === n.name && m.file === n.file) === i);
-  return { names, suggestedNames, parameterizedTests: entry?.parameterizedTests ?? [] };
+  const parameterizedTests = entries.flatMap((e) => e.parameterizedTests);
+  return { names, suggestedNames, parameterizedTests, ...(declared === undefined ? {} : { key: declared }) };
 }
 
 /** A flow name as recorded: an alias everywhere; a wrapper, a local, parameter or field only in its own file. */

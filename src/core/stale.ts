@@ -7,8 +7,10 @@
 
 import type { LaunchDarklyConfig } from "./config.js";
 import { UsageError } from "./errors.js";
+import { keysOfConstant } from "./inventory.js";
 import type { SourceFlag, SourceRead } from "./sources/types.js";
 import {
+  type FlagCandidate,
   JSON_SCHEMA_VERSION,
   type StaleConditions,
   type StaleEnvironment,
@@ -163,6 +165,19 @@ export function closestNames(name: string, names: string[]): string[] {
     .sort((a, b) => a.d - b.d || a.n.localeCompare(b.n))
     .slice(0, 3)
     .map((x) => x.n);
+}
+
+/**
+ * How a name written in the config's `map` or on the command line reads today:
+ * the name of the constant that declares a flag's key means that key, unless it
+ * is a flag itself or names several.
+ */
+export function currentNames(candidates: FlagCandidate[]): (name: string) => string {
+  return (name) => {
+    if (candidates.some((c) => c.flag === name)) return name;
+    const [key, ...others] = keysOfConstant(candidates, name);
+    return key === undefined || others.length ? name : key;
+  };
 }
 
 export interface StaleInput {

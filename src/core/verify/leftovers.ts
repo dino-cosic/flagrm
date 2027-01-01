@@ -24,6 +24,7 @@ const STILL: Record<FlagCandidateSource, string> = {
 export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
   const byKind = (kind: string) => v.baseline.names.filter((n) => n.kind === kind).map((n) => n.name);
   const literals = byKind("literal");
+  const flag = v.baseline.key ?? v.flag;
   const contexts = v.projects.map((p) => p.ctx);
   const readsJson = new Set(v.projects.filter((p) => p.adapter.searchesJson).map((p) => p.ctx));
   const json = (ctx: ProjectContext) => readsJson.has(ctx);
@@ -94,12 +95,14 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
   const candidates = await discoverCandidates(v.projects);
   // A flag object read (`flags.newCheckout`) is all that is left of a flag once its literals are gone:
   // it is this flag's when spelled like it, unless it could be another flag's too.
-  const key = camelKey(v.flag);
-  const shared = candidates.some((c) => !c.camelCased && c.flag !== v.flag && camelKey(c.flag) === key);
+  const key = camelKey(flag);
+  // Asked for by its constant's name, the flag is both that name and its key.
+  const own = (c: FlagCandidate) => c.flag === v.flag || c.flag === flag || c.constantName === v.flag;
+  const shared = candidates.some((c) => !c.camelCased && !own(c) && camelKey(c.flag) === key);
   // A setting, annotation or call under another spelling of the same property (`newCheckout` for
   // `new-checkout`), where the project's adapter says both bind alike.
   const properties = new Map(
-    v.projects.map(({ adapter, ctx }) => [ctx.name, { adapter, own: adapter.configKeys?.(v.flag)[0] }]),
+    v.projects.map(({ adapter, ctx }) => [ctx.name, { adapter, own: adapter.configKeys?.(flag)[0] }]),
   );
   const sameProperty = (c: FlagCandidate) => {
     const { adapter, own } = properties.get(c.project) ?? {};
@@ -110,13 +113,12 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
   // `features.newCheckout`). Code that reads the whole key by name makes it a flag of its own.
   const readByName = new Set(candidates.filter((c) => c.source !== "config").map((c) => c.flag));
   const underSection = (c: FlagCandidate) => {
-    if (c.source !== "config" || shared || v.flag.includes(".") || readByName.has(c.flag)) return false;
+    if (c.source !== "config" || shared || flag.includes(".") || readByName.has(c.flag)) return false;
     const name = properties.get(c.project)?.adapter.sectionFlag?.(c.flag);
     return name !== undefined && camelKey(name) === key;
   };
   for (const c of candidates) {
-    if (c.flag !== v.flag && !underSection(c) && !sameProperty(c) && !(c.camelCased && c.flag === key && !shared))
-      continue;
+    if (!own(c) && !underSection(c) && !sameProperty(c) && !(c.camelCased && c.flag === key && !shared)) continue;
     const message = c.camelCased ? `still reads ${key} from a flag object` : `${STILL[c.source]} ${c.symbol ?? c.flag}`;
     add({ severity: "fail", project: c.project, file: c.file, line: c.line, message });
   }

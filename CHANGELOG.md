@@ -30,8 +30,8 @@ contain breaking changes.
   `billing.features.new-checkout=true`, and now finds
   `-Dfeatures.new-checkout=true` on a command line.
 - A Java enum constant with a key, `NEW_CHECKOUT("new-checkout")`, is now the
-  flag `new-checkout`, not `NEW_CHECKOUT`, so its settings are found; the
-  removal passed with them left behind.
+  flag `new-checkout`, not `NEW_CHECKOUT` (`baseline` takes either), so its
+  settings are found; the removal passed with them left behind.
 
 ## [1.5.0] - 2027-01-01
 
