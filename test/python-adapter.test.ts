@@ -170,12 +170,39 @@ describe("python detection", () => {
     expect(detected()).toEqual(["typescript web", "python api"]);
   });
 
-  it("doesn't swallow a project found below a manifest whose own code is flat", () => {
+  it.each([
+    ["docs", "conf.py"],
+    ["tools", "x.py"],
+  ])("takes the flat app at the root, not only the project in %s/", (folder, file) => {
     write("pyproject.toml", "[project]\n");
-    write("shared/util.py");
-    write("services/api/pyproject.toml");
-    write("services/api/main.py");
-    expect(detected()).toEqual(["python services/api"]);
+    write("app/main.py");
+    write(`${folder}/requirements.txt`, "sphinx\n");
+    write(`${folder}/${file}`);
+    expect(detected()).toEqual(["python ."]);
+  });
+
+  it("takes the flat app at the root, around a service with its own manifest", () => {
+    write("pyproject.toml", "[project]\n");
+    write("app/main.py");
+    write("api/pyproject.toml");
+    write("api/main.py");
+    expect(detected()).toEqual(["python ."]);
+  });
+
+  it("doesn't count a folder that is a project of its own", () => {
+    write("pyproject.toml", "[project]\n");
+    write("api/pyproject.toml");
+    write("api/main.py");
+    expect(detected()).toEqual(["python api"]);
+  });
+
+  it.each(["", "services/"])("keeps two services under %s apart below a root that declares a project", (parent) => {
+    write("pyproject.toml", "[project]\n");
+    for (const name of ["api", "jobs"]) {
+      write(`${parent}${name}/pyproject.toml`);
+      write(`${parent}${name}/main.py`);
+    }
+    expect(detected()).toEqual([`python ${parent}api`, `python ${parent}jobs`]);
   });
 
   it("keeps the topmost project and ignores vendored ones", () => {

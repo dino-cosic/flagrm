@@ -32,12 +32,6 @@ const IGNORE = [
 const MANIFESTS = "**/{pyproject.toml,setup.py,setup.cfg,requirements.txt}";
 const VENDORED = /(?:^|\/)(?:venv|site-packages|vendor)\//;
 
-/** Python code beside the manifest, in `src/` or in a package one level below. */
-function hasPythonCode(dir: string): boolean {
-  const patterns = ["*.py", "src/*.py", "src/*/*.py", "*/__init__.py"];
-  return globSync(patterns, { cwd: dir, expandDirectories: false, ignore: IGNORE }).length > 0;
-}
-
 /** Folders whose code alone doesn't make a project of the manifest above them. */
 const NOT_AN_APP = new Set(
   "test tests doc docs example examples script scripts tool tools migration migrations alembic bin build ci env venv".split(
@@ -45,34 +39,48 @@ const NOT_AN_APP = new Set(
   ),
 );
 
-/** A flat layout: code one folder below, in a folder that isn't a package, such as `app/main.py`. */
-function hasFlatCode(dir: string): boolean {
-  return globSync("*/*.py", { cwd: dir, expandDirectories: false, ignore: IGNORE }).some((file) => {
-    const [folder, name] = file.split("/");
-    return !NOT_AN_APP.has(folder) && name !== "conftest.py" && !isTestPath(file);
-  });
+/** What the Python files in and below a manifest's folder say about it. */
+interface Code {
+  /** Code beside the manifest, in `src/` or in a package one level below. */
+  here: boolean;
+  /** Folders one level below with code an app may be made of, as `app/main.py`. */
+  flat: string[];
+}
+
+function codeIn(dir: string): Code {
+  const patterns = ["*.py", "*/*.py", "src/*/*.py"];
+  const files = globSync(patterns, { cwd: dir, expandDirectories: false, ignore: IGNORE }).map((file) =>
+    file.split("/"),
+  );
+  const here = files.some(([first, second, third]) => !second || third || first === "src" || second === "__init__.py");
+  const flat = files
+    .filter(([folder, name, deeper]) => name && !deeper && !NOT_AN_APP.has(folder))
+    .filter(([folder, name]) => name !== "conftest.py" && !isTestPath(`${folder}/${name}`))
+    .map(([folder]) => folder);
+  return { here, flat };
 }
 
 /**
  * The topmost manifest of each tree that has code; one with only tool settings has none.
- * A flat layout counts only for a manifest that declares a project and has no
- * project with code at or below it, which it would otherwise swallow.
+ * A flat layout counts for a manifest that declares a project, when one of its
+ * folders isn't a project of its own: a project found below it doesn't hide it.
  */
 function detect({ cwd, find }: DetectInput): FoundProject[] {
   const manifests = find(MANIFESTS).filter((file) => !VENDORED.test(file));
   const dirOf = (file: string) => path.posix.dirname(file);
-  const found = manifests.filter((file) => hasPythonCode(path.join(cwd, dirOf(file))));
-  const flat = manifests.filter((file) => {
+  // Each folder is read once, however many manifests it has.
+  const code = new Map([...new Set(manifests.map(dirOf))].map((dir) => [dir, codeIn(path.join(cwd, dir))]));
+  const projects = new Set([...code].filter(([, { here }]) => here).map(([dir]) => dir));
+  const isFlat = (file: string) => {
     const dir = dirOf(file);
-    const root = path.join(cwd, dir);
     return (
       !dir.split("/").some((folder) => NOT_AN_APP.has(folder)) &&
-      !found.some((other) => dir === "." || `${dirOf(other)}/`.startsWith(`${dir}/`)) &&
-      declaresPythonProject(root, path.posix.basename(file)) &&
-      hasFlatCode(root)
+      (code.get(dir) as Code).flat.some((folder) => !projects.has(path.posix.join(dir, folder))) &&
+      declaresPythonProject(path.join(cwd, dir), path.posix.basename(file))
     );
-  });
-  return topmost([...found, ...flat]).map((marker) => ({ path: dirOf(marker), marker }));
+  };
+  const markers = manifests.filter((file) => projects.has(dirOf(file)) || isFlat(file));
+  return topmost(markers).map((marker) => ({ path: dirOf(marker), marker }));
 }
 
 /** Where pytest writes its results, and the option that asks it to. */
