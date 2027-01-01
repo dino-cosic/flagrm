@@ -17,7 +17,7 @@ import type { CheckFinding } from "../types.js";
 import type { VerifyContext } from "./context.js";
 
 /** Extensions whose string literals are read: the `//`-comment languages flagrm's adapters cover. */
-const CODE_FILE = /\.(cs|ts|tsx|js|jsx|mjs|cjs|go|java|kt)$/;
+const CODE_FILE = /\.(cs|ts|tsx|mts|cts|js|jsx|mjs|cjs|go|java|kt)$/;
 
 /** At most this many findings: the first ones show the pattern. */
 const MAX = 20;

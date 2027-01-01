@@ -73,6 +73,21 @@ is setup: delete it and keep the test. A test returning `false`, or calling
 `flags.override(FLAGS.newCheckout, false)`, tests the OFF path: delete it.
 `TestBed` providers only the OFF path needed go too.
 
+## React / Node
+
+**Render.** `{newCheckout ? <New/> : <Old/>}` → `<New />`; `{!newCheckout && <Old/>}` is deleted.
+
+**Custom hook.** `useNewCheckout()` is a wrapper: record it, replace each call with `true`, delete the hook.
+Hooks must stay unconditional: move a hook out of the OFF branch only by deleting it, never reorder the rest.
+
+**Flag object.** `const { newCheckout, darkMode } = useFlags()` keeps `darkMode`; drop the call once nothing is left.
+
+**Lazy import.** `const Old = lazy(() => import("./Old"))` goes with its `<Suspense>` and the file.
+
+**Prop.** `<Cart express={newCheckout}/>`: simplify `Cart`, then remove the prop when every use passed the flag.
+
+**Tests.** Drop the flag from mocked hooks and providers (`{ newCheckout: true }`); delete the tests that set it `false`.
+
 ## Go
 
 **Early return.** `if enabled { return v2() }` followed by the OFF code: keep

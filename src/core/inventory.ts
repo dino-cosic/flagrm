@@ -6,7 +6,7 @@
 
 import path from "node:path";
 import type { Workspace } from "./adapter.js";
-import { flagWords, mentionsFlag, namesFlag } from "./flag-words.js";
+import { camelKey, flagWords, mentionsFlag, namesFlag } from "./flag-words.js";
 import { findMentions } from "./mentions.js";
 import { isTestPath } from "./scan.js";
 import {
@@ -30,12 +30,31 @@ export async function discoverCandidates(projects: Workspace): Promise<FlagCandi
       ),
     );
   }
-  return candidates;
+  return resolveFlagObjectReads(candidates);
+}
+
+/**
+ * A flag object read (`flags.newCheckout`) becomes the one flag of the whole
+ * workspace that is spelled that way (`new-checkout`), so it is resolved here,
+ * after every project is read. With none or several, the property stays.
+ */
+function resolveFlagObjectReads(candidates: FlagCandidate[]): FlagCandidate[] {
+  const spelled = new Map<string, Set<string>>();
+  for (const c of candidates) {
+    if (c.camelCased) continue;
+    const key = camelKey(c.flag);
+    spelled.set(key, (spelled.get(key) ?? new Set()).add(c.flag));
+  }
+  return candidates.map((c) => {
+    const [flag, ...others] = (c.camelCased && spelled.get(c.flag)) || [];
+    return flag === undefined || others.length > 0 ? c : { ...c, flag };
+  });
 }
 
 /** Discover every flag across the workspace and build the inventory. */
 export async function buildInventory(projects: Workspace): Promise<ListReport> {
-  const candidates = await discoverCandidates(projects);
+  // A name that is only guessed is worse than a missed one, here and in the baseline.
+  const candidates = (await discoverCandidates(projects)).filter((c) => !c.uncertain);
 
   const entries = new Map<string, FlagInventoryEntry>();
   const involved = new Map<FlagInventoryEntry, Set<string>>();

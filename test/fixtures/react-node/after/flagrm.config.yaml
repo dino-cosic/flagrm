@@ -1,0 +1,8 @@
+# flagrm configuration for the react-node fixture: a React app and an Express API, with the default commands.
+projects:
+  - name: api
+    adapter: typescript
+    path: ./api
+  - name: web
+    adapter: typescript
+    path: ./web

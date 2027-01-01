@@ -22,6 +22,27 @@ export const DEFAULT_BACKEND_ATTRIBUTES = ["FeatureGate", "Feature"];
 export const ADAPTER_DEFAULTS: Record<AdapterId, { methods: string[]; attributes: string[] }> = {
   angular: { methods: DEFAULT_FRONTEND_METHODS, attributes: [] },
   dotnet: { methods: DEFAULT_BACKEND_METHODS, attributes: DEFAULT_BACKEND_ATTRIBUTES },
+  typescript: {
+    methods: [
+      "isEnabled",
+      "isFeatureEnabled",
+      "hasFeature",
+      "getFlag",
+      "isOn",
+      "variation",
+      "boolVariation",
+      "getBooleanValue",
+      "useFlag",
+      "useFlags",
+      "useFeature",
+      "useFeatureIsOn",
+      "useFeatureFlagEnabled",
+      "useBooleanFlagValue",
+      "useBooleanFlagDetails",
+      "useBoolVariation",
+    ],
+    attributes: [],
+  },
   go: {
     methods: ["IsEnabled", "IsFeatureEnabled", "BoolVariation", "BoolVariationCtx", "BooleanValue", "IsOn"],
     attributes: [],

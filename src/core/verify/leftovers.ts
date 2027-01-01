@@ -4,6 +4,7 @@
  */
 
 import { FEATURE_MANAGEMENT_SECTION } from "../discover.js";
+import { camelKey } from "../flag-words.js";
 import { discoverCandidates } from "../inventory.js";
 import { findIdentifiers, findMentions } from "../mentions.js";
 import type { CheckFinding, CheckResult, FlagCandidateSource } from "../types.js";
@@ -76,14 +77,15 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
     });
   }
   // Discovery only: the inventory's reference counts would scan every file again for every flag.
-  for (const c of (await discoverCandidates(v.projects)).filter((c) => c.flag === v.flag)) {
-    add({
-      severity: "fail",
-      project: c.project,
-      file: c.file,
-      line: c.line,
-      message: `${STILL[c.source]} ${c.symbol ?? c.flag}`,
-    });
+  const candidates = await discoverCandidates(v.projects);
+  // A flag object read (`flags.newCheckout`) is all that is left of a flag once its literals are gone:
+  // it is this flag's when spelled like it, unless it could be another flag's too.
+  const key = camelKey(v.flag);
+  const shared = candidates.some((c) => !c.camelCased && c.flag !== v.flag && camelKey(c.flag) === key);
+  for (const c of candidates) {
+    if (c.flag !== v.flag && !(c.camelCased && c.flag === key && !shared)) continue;
+    const message = c.camelCased ? `still reads ${key} from a flag object` : `${STILL[c.source]} ${c.symbol ?? c.flag}`;
+    add({ severity: "fail", project: c.project, file: c.file, line: c.line, message });
   }
 
   const fails = findings.filter((f) => f.severity === "fail").length;

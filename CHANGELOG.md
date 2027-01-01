@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 says what a minor release won't break. Before 1.0, a minor version could
 contain breaking changes.
 
+## Unreleased
+
+### Added
+
+- `adapter: typescript` for React and Node projects, in TypeScript or
+  JavaScript: `init` detects them, and their build and test commands come from
+  `package.json` and the lock file. flagrm reads flags from flag objects
+  (`const { newCheckout } = useFlags()`), matches them to `new-checkout` of any
+  project, follows them into hooks and component props, and checks JavaScript
+  and JSX for unused code. See the README's "React and Node".
+
 ## [1.2.0] - 2027-01-01
 
 ### Added

@@ -23,7 +23,8 @@ export interface TsFile {
 export interface Holder {
   flag: string;
   name: string;
-  kind: "field" | "property" | "method" | "local";
+  /** `parameter` is a component's prop (`typescript/props.ts`). */
+  kind: "field" | "property" | "method" | "local" | "parameter";
   /** Absolute path. */
   file: string;
   /** 1-based. */
@@ -97,13 +98,18 @@ export function evaluationMatcher(
  * Every place a holder can be declared: a property with an initializer, a
  * `this.x = …` statement, a getter or parameterless method whose body is a
  * single `return`, a `const`/`let` in a function.
+ *
+ * `functions` (React and Node, not Angular) adds the functions and arrows
+ * without parameters whose whole body is one value (`method`), the constants
+ * of a module (`property`) and `const { value } = …` (OpenFeature's details).
  */
-export function collectSites(files: TsFile[]): Site[] {
+export function collectSites(files: TsFile[], { functions = false } = {}): Site[] {
   const sites: Site[] = [];
   for (const file of files) {
     const { sf } = file;
     const lineOf = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
     const visit = (node: ts.Node, cls: ts.ClassLikeDeclaration | undefined, fn: ts.Node | undefined): void => {
+      if (functions) sites.push(...functionSites(file, node, fn, lineOf));
       if (cls && ts.isPropertyDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
         sites.push({
           file,
@@ -167,6 +173,51 @@ export function collectSites(files: TsFile[]): Site[] {
   return sites;
 }
 
+/** The value a function without parameters only returns: its expression body, or its one `return`. */
+export function returnedValue(fn: ts.Node): ts.Expression | undefined {
+  if (!(ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn) || ts.isArrowFunction(fn))) return undefined;
+  if (fn.parameters.length > 0 || !fn.body) return undefined;
+  if (!ts.isBlock(fn.body)) return fn.body;
+  const [only, ...more] = fn.body.statements;
+  return only && more.length === 0 && ts.isReturnStatement(only) ? only.expression : undefined;
+}
+
+/** The sites `functions: true` adds at `node`. */
+function functionSites(
+  file: TsFile,
+  node: ts.Node,
+  fn: ts.Node | undefined,
+  lineOf: (node: ts.Node) => number,
+): Site[] {
+  const site = (name: ts.Identifier, kind: Site["kind"], expr: ts.Expression): Site => ({
+    file,
+    name: name.text,
+    kind,
+    line: lineOf(name),
+    expr,
+    ternary: false,
+    ...(kind === "local" && fn ? { fn } : {}),
+  });
+  if (ts.isFunctionDeclaration(node)) {
+    const value = returnedValue(node);
+    return node.name && value ? [site(node.name, "method", value)] : [];
+  }
+  if (!ts.isVariableDeclaration(node) || !node.initializer) return [];
+  const list = node.parent;
+  if (!ts.isVariableDeclarationList(list) || !(list.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let))) return [];
+  const ofModule = ts.isSourceFile(list.parent.parent);
+  if (ts.isObjectBindingPattern(node.name)) {
+    const value = node.name.elements.find((e) => (e.propertyName ?? e.name).getText(file.sf) === "value");
+    return value && ts.isIdentifier(value.name) ? [site(value.name, "local", node.initializer)] : [];
+  }
+  if (!ts.isIdentifier(node.name)) return [];
+  if (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer)) {
+    const value = returnedValue(node.initializer);
+    return value ? [site(node.name, "method", value)] : [];
+  }
+  return ofModule && list.flags & ts.NodeFlags.Const ? [site(node.name, "property", node.initializer)] : [];
+}
+
 /**
  * The holders among `sites`, repeated until nothing new: a site whose value
  * is an evaluation, or a read of a holder of its class (`this.x`, `!this.x`,
@@ -176,6 +227,8 @@ export function collectSites(files: TsFile[]): Site[] {
 export function deriveHolders(sites: Site[], evaluates: Evaluates, seeds: Holder[] = []): Holder[] {
   type Scopes = Map<ts.Node, Map<string, Set<string>>>;
   const holders: Holder[] = [];
+  // One class or function of a file is told apart from another by where it starts.
+  const added = new Set<string>();
   const members: Scopes = new Map();
   const locals: Scopes = new Map();
   const index = (scopes: Scopes, scope: ts.Node, name: string, flag: string) => {
@@ -186,9 +239,9 @@ export function deriveHolders(sites: Site[], evaluates: Evaluates, seeds: Holder
     flags.add(flag);
   };
   const add = (h: Holder): boolean => {
-    const same = (o: Holder) =>
-      o.flag === h.flag && o.name === h.name && o.kind === h.kind && o.cls === h.cls && o.fn === h.fn;
-    if (holders.some(same)) return false;
+    const key = [h.flag, h.name, h.kind, h.file, h.cls?.pos, h.fn?.pos].join("\0");
+    if (added.has(key)) return false;
+    added.add(key);
     holders.push(h);
     if (h.ternary || h.ambiguous) return true;
     if (h.kind === "local") {

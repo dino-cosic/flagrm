@@ -8,6 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isDynamicPattern } from "tinyglobby";
 import type { ProjectContext, Workspace } from "./adapter.js";
 import { projectCommands } from "./config-snapshot.js";
 import { environmentProblem } from "./environment.js";
@@ -37,6 +38,8 @@ export async function runCheck(
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   fs.writeFileSync(logFile, `$ ${command}\n`, "utf8");
   const fd = fs.openSync(logFile, "a");
+  // Jest writes its results only into a directory that is there.
+  if (check === "test" && testResults) makeResultsDir(ctx.config.root, testResults);
   let exit: CommandExit;
   try {
     exit = await runCommand(command, ctx.root, fd, ctx.project.timeout);
@@ -68,6 +71,14 @@ export async function runCheck(
   if (check === "test" && !results) results = parseTestLog(fs.readFileSync(logFile, "utf8"));
   if (results) run.results = results;
   return run;
+}
+
+/** The directory of a results file under `.flagrm/`, which is flagrm's own to create. */
+function makeResultsDir(root: string, testResults: string): void {
+  const dir = path.dirname(testResults);
+  if (!path.relative(path.join(root, ".flagrm"), dir).startsWith("..") && !isDynamicPattern(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
 }
 
 interface CommandExit {
