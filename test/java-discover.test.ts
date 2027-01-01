@@ -321,6 +321,36 @@ describe("leftovers", () => {
     };
   }
 
+  it.each([
+    "billing.features.new-checkout=true",
+    "billing-features.new-checkout=false",
+    "billing.features.newCheckout=true",
+    "java -Dbilling.features.new-checkout=true -jar app.jar",
+    "run --billing.features.new-checkout=true",
+    'x = "billing.features.new-checkout=true"',
+  ])("passes on another flag's longer key in %j", async (line) => {
+    const result = await leftovers({ "compose.yml": `command: ${line}\n` });
+    expect(result).toEqual({ status: "pass", findings: [] });
+  });
+
+  it("passes on another flag's longer key in a properties file", async () => {
+    const result = await leftovers({
+      "src/main/resources/application.properties": "billing.features.new-checkout=true\n",
+    });
+    expect(result).toEqual({ status: "pass", findings: [] });
+  });
+
+  it.each([
+    "java -Dfeatures.new-checkout=true -jar app.jar",
+    'JAVA_OPTS="-Dfeatures.new-checkout=true"',
+    "java -Dfeatures.newCheckout=false -jar app.jar",
+    "java -jar app.jar --features.new-checkout=true",
+    "features.new-checkout=true",
+  ])("fails on this flag in %j", async (line) => {
+    const result = await leftovers({ "compose.yml": `command: ${line}\n` });
+    expect(result.findings).toEqual([expect.stringMatching(/^fail compose\.yml still references /)]);
+  });
+
   it("fails on one profile's entry", async () => {
     const result = await leftovers({
       "src/main/resources/application-prod.yml": "features:\n  new-checkout: true\n",

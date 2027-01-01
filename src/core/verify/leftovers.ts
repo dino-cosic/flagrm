@@ -45,18 +45,28 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
       message: `${m.inComment ? "comment mentions" : "still references"} ${m.token}`,
     });
   }
+  // The other spellings of the flag the projects' adapters know. A dotted one is a whole property name,
+  // as is a dotted flag that has such spellings (`features.new-checkout`).
+  const spellings = literals.map((name) => ({
+    name,
+    keys: v.projects.flatMap(({ adapter }) => adapter.configKeys?.(name) ?? []),
+  }));
+  const wholeNames = new Set(
+    spellings
+      .flatMap(({ name, keys }) => (keys.length ? [name, ...keys] : []))
+      .filter((entry) => entry.includes(".") && !entry.startsWith("$")),
+  );
   const hits = findIdentifiers(
     contexts,
     [...byKind("wrapper"), ...literals],
     // `FeatureManagement__Flag=true` configures the flag through an environment variable (.env, docker-compose);
     // `GetValue<bool>("FeatureManagement:Flag")` reads it by its section-qualified key.
-    literals.flatMap((name) => [
+    spellings.flatMap(({ name, keys }) => [
       `${FEATURE_MANAGEMENT_SECTION}__${name}`,
       `${FEATURE_MANAGEMENT_SECTION}:${name}`,
-      // And under the other spellings the projects' adapters know.
-      ...v.projects.flatMap(({ adapter }) => adapter.configKeys?.(name) ?? []),
+      ...keys,
     ]),
-    json,
+    { json, properties: wholeNames },
   );
   // A local, parameter or field the flag's value travelled through is only checked in its own file.
   const scopes = new Map<string, Set<string> | "everywhere">();

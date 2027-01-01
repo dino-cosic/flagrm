@@ -127,6 +127,12 @@ const CONFIG_KEY_HEAD = /^[ \t]*(?:-[ \t]+)?(?:export[ \t]+)?(?:[\w-]+\.)*$/;
 const CONFIG_KEY_TAIL = /^[ \t]*(?::(?=\s|$)|=(?!=))/;
 
 /**
+ * No longer property name ends here: `billing.features.x` isn't `features.x`,
+ * while `-Dfeatures.x` and `--features.x` on a command line set it.
+ */
+const PROPERTY_START = "(?:(?<![\\w$.\\-])|(?<=(?<![\\w$.\\-])(?:-D|--)))";
+
+/**
  * Find every whole-word use of `names` (calls included, unlike aliases in
  * {@link findMentions}), skipping string literals. Uses in comments are
  * returned marked `inComment`. Config (`.json`) files are skipped. A file
@@ -137,32 +143,45 @@ const CONFIG_KEY_TAIL = /^[ \t]*(?::(?=\s|$)|=(?!=))/;
  * same pass: ignoring case, as .NET configuration does, inside strings and
  * `launchSettings.json` too, and before a deeper `__Section`. Other `.json`
  * files are only read for these paths, and only in the projects `json` picks.
+ *
+ * `properties` are those names and paths that are a whole dotted property name
+ * (Spring's `features.x=true`): a longer one ending in it is another's.
  */
 export function findIdentifiers(
   projects: ProjectContext[],
   names: string[],
   configPaths: string[] = [],
-  searchesJson?: SearchesJson,
+  options: { json?: SearchesJson; properties?: ReadonlySet<string> } = {},
 ): IdentifierHit[] {
   const alternation = (list: string[], toPattern: (name: string) => string) =>
     [...new Set(list)]
       .sort((a, b) => b.length - a.length)
       .map(toPattern)
       .join("|");
-  // Paths first: inside a string a name doesn't count, but `name=true` there does.
-  const branches = [
-    configPaths.length ? `(?<path>${alternation(configPaths, caseInsensitivePattern)})(?!(?!__)[\\w$])` : "",
-    names.length ? `(?<name>${alternation(names, escapeRegExp)})(?![\\w$])` : "",
-  ].filter(Boolean);
-  if (branches.length === 0) return [];
-  const pattern = new RegExp(`(?<![\\w$])(?:${branches.join("|")})`, "g");
+  /** Paths first: inside a string a name doesn't count, but `name=true` there does. */
+  const branches = (pick: (entry: string) => boolean, groups: { path: string; name: string }) => {
+    const paths = configPaths.filter(pick);
+    const own = names.filter(pick);
+    return [
+      paths.length ? `(?<${groups.path}>${alternation(paths, caseInsensitivePattern)})(?!(?!__)[\\w$])` : "",
+      own.length ? `(?<${groups.name}>${alternation(own, escapeRegExp)})(?![\\w$])` : "",
+    ]
+      .filter(Boolean)
+      .join("|");
+  };
+  const isProperty = (entry: string) => options.properties?.has(entry) ?? false;
+  const whole = branches(isProperty, { path: "property", name: "dotted" });
+  const other = branches((entry) => !isProperty(entry), { path: "path", name: "name" });
+  const either = [whole && `${PROPERTY_START}(?:${whole})`, other && `(?<![\\w$])(?:${other})`].filter(Boolean);
+  if (either.length === 0) return [];
+  const pattern = new RegExp(either.join("|"), "g");
   const hits: IdentifierHit[] = [];
   const seen = new Set<string>();
   for (const ctx of projects) {
     for (const file of ctx.files) {
       const json = file.endsWith(".json");
       // Elsewhere, of the `.json` files only launchSettings.json sets environment variables.
-      const searched = json && searchesJson?.(ctx) && isSearchedJson(file);
+      const searched = json && options.json?.(ctx) && isSearchedJson(file);
       if (seen.has(file) || (json && (configPaths.length === 0 || !(searched || isLaunchSettings(file))))) continue;
       seen.add(file);
       const text = ctx.text(file);
@@ -175,7 +194,7 @@ export function findIdentifiers(
       const mask = syntax ? computeLexicalMask(text, syntax) : null;
       const source = new SourceText(file, text);
       for (const m of text.matchAll(pattern)) {
-        const isPath = m.groups?.path !== undefined;
+        const isPath = m.groups?.path !== undefined || m.groups?.property !== undefined;
         const cls = mask ? mask[m.index] : 0;
         if (!isPath && (json || cls === LEX_STRING)) continue;
         const end = m.index + m[0].length;
