@@ -10,6 +10,9 @@ contain breaking changes.
 
 ### Fixed
 
+- `leftovers` now reads the `.json` files of `typescript`, `go`, `java` and
+  `python` projects: a flag left as a key or a value in `flags.json`
+  passed. A removal that passed with 1.5.0 can fail now.
 - A passing test that prints `<error>`, `<failure>` or `<skipped>` (in CDATA,
   `<system-out>`, `<system-err>` or a comment) is no longer read as failed or
   skipped from JUnit results.
@@ -19,13 +22,10 @@ contain breaking changes.
   a text block, which read the text after it as code and the code as text.
 - Python: a project below a uv workspace or a shared `.venv` runs its commands
   and Ruff through the `uv.lock`, lock file or `.venv` above it, instead of the
-  system Python.
+  system Python. A uv workspace member without a type checker or pytest
+  settings of its own gets the workspace root's.
 - A JUnit results file whose tests print `<TestRun` is no longer taken for a
   TRX file and left unread.
-- A Python uv workspace member without its own type checker or pytest settings
-  gets them from the workspace root, not no build and test commands.
-- `leftovers` now reads the `.json` files of `typescript`, `go`, `java` and
-  `python` projects: a flag left as a key or a value in `flags.json` passed.
 - Removing `features.new-checkout` no longer fails on another flag's
   `billing.features.new-checkout=true`, and now finds
   `-Dfeatures.new-checkout=true` on a command line.
