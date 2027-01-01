@@ -67,6 +67,101 @@ describe("detection", () => {
   });
 });
 
+describe("detection of Android builds", () => {
+  const java = () => detected().filter(([adapter]) => adapter === "java");
+
+  it.each([
+    ['apply plugin: "com.android.application"', "build.gradle"],
+    ['apply(plugin = "com.android.application")', "build.gradle.kts"],
+    ['plugins {\n  id("com.android.library")\n}', "build.gradle.kts"],
+    ["plugins {\n  id 'com.android.application' version '8.7.0' apply false\n}", "settings.gradle"],
+    ['buildscript {\n  dependencies {\n    classpath("com.android.tools.build:gradle")\n  }\n}', "build.gradle"],
+  ])("leaves out %j in %s", (text, file) => {
+    write(file, text);
+    expect(detected()).toEqual([]);
+  });
+
+  it("leaves out a build whose module alone applies the plugin", () => {
+    write("shop/settings.gradle", "include ':app'\n");
+    write("shop/app/build.gradle", "apply plugin: 'com.android.application'\n");
+    expect(detected()).toEqual([]);
+  });
+
+  it.each([
+    [
+      'android-application = { id = "com.android.application", version.ref = "agp" }',
+      "libs.plugins.android.application",
+    ],
+    ['androidLib = "com.android.library:8.7.0"', "libs.plugins.androidLib"],
+  ])("leaves out a catalog plugin %j used by alias", (entry, alias) => {
+    write("gradle/libs.versions.toml", `[versions]\nagp = "8.7.0"\n\n[plugins]\n${entry}\n`);
+    write("settings.gradle.kts", 'include(":app")\n');
+    write("app/build.gradle.kts", `plugins {\n  alias(${alias})\n}\n`);
+    expect(detected()).toEqual([]);
+  });
+
+  it("isn't fooled by comments, strings or other mentions of android", () => {
+    write(
+      "gradle/libs.versions.toml",
+      '[plugins]\n# android = { id = "com.android.application" }\nspring = { id = "org.springframework.boot" }\n',
+    );
+    write(
+      "build.gradle",
+      [
+        "plugins {",
+        "  id 'java'",
+        "  // id 'com.android.application'",
+        "  alias(libs.plugins.spring)",
+        "}",
+        '/* apply plugin: "com.android.library" */',
+        "println 'apply plugin: \"com.android.application\"'",
+        "dependencies {",
+        "  implementation 'com.google.guava:guava:33.0-android'",
+        "  implementation 'com.android.tools.build:gradle:8.7.0'",
+        "}",
+      ].join("\n"),
+    );
+    expect(detected()).toEqual([["java", ".", "build.gradle"]]);
+  });
+
+  it("keeps a plain Gradle build and a Maven project beside an Android one", () => {
+    write("mobile/build.gradle", "apply plugin: 'com.android.application'\n");
+    write("server/build.gradle", "plugins {\n  id 'java'\n}\n");
+    write("legacy/pom.xml");
+    expect(java()).toEqual([
+      ["java", "legacy", "legacy/pom.xml"],
+      ["java", "server", "server/build.gradle"],
+    ]);
+  });
+
+  it("leaves out a build that mixes Android and plain JVM modules", () => {
+    write("settings.gradle", "include ':app', ':core'\n");
+    write("app/build.gradle", "apply plugin: 'com.android.application'\n");
+    write("core/build.gradle", "plugins {\n  id 'java-library'\n}\n");
+    expect(detected()).toEqual([]);
+  });
+
+  it("gives a React Native repository only its JavaScript project", () => {
+    write("package.json", JSON.stringify({ dependencies: { react: "19.0.0", "react-native": "0.80.0" } }));
+    write("android/settings.gradle", "include ':app'\n");
+    write(
+      "android/build.gradle",
+      'buildscript {\n  dependencies {\n    classpath("com.android.tools.build:gradle")\n  }\n}\napply plugin: "com.facebook.react.rootproject"\n',
+    );
+    write("android/app/build.gradle", 'apply plugin: "com.android.application"\n');
+    expect(detected()).toEqual([["typescript", ".", "package.json"]]);
+  });
+
+  it("reads large build files in linear time", () => {
+    const space = " ".repeat(200_000);
+    write("build.gradle", `id${space}x\napply${space}x\nclasspath${space}x\nalias${space}x\n${"id ".repeat(100_000)}`);
+    write("gradle/libs.versions.toml", `a = {${"{".repeat(200_000)}\n${space}x\n`);
+    const started = Date.now();
+    expect(detected()).toEqual([["java", ".", "build.gradle"]]);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+});
+
 describe("javaCommands", () => {
   const surefire = () => path.join(tmp, "**/target/surefire-reports/TEST-*.xml");
   const gradleResults = () => path.join(tmp, "**/build/test-results/test/*.xml");

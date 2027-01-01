@@ -6,8 +6,10 @@ import type { Adapter } from "../../core/adapter.js";
 import { ADAPTER_DEFAULTS } from "../../core/adapter-defaults.js";
 import type { DetectedProject } from "../../core/detect.js";
 import { topmost } from "../../core/detect-markers.js";
+import { cachedTextReader } from "../../core/file-text.js";
 import { SOURCE_IGNORE_GLOBS } from "../../core/scan.js";
 import { relativePath } from "../../core/util.js";
+import { isAndroidBuild } from "./android.js";
 import { discoverJavaFlags } from "./discover.js";
 import { javaFlow } from "./flow.js";
 
@@ -99,15 +101,25 @@ export const javaAdapter: Adapter = {
   id: "java",
   defaultGlobs: JAVA_GLOBS,
   ignoreGlobs: SOURCE_IGNORE_GLOBS,
-  // Each topmost `pom.xml`, then the Gradle builds that no Maven project holds.
-  detect: ({ find }) => {
+  // Each topmost `pom.xml`, then the Gradle builds that no Maven project holds and that aren't Android's.
+  detect: ({ cwd, find }) => {
     const maven = topmost(find("**/pom.xml"));
     const inMaven = (file: string) =>
       maven.some((pom) => {
         const dir = path.posix.dirname(pom);
         return dir === "." || file.startsWith(`${dir}/`);
       });
-    const gradle = topmost(find(`**/{${GRADLE_FILES.join(",")}}`).filter((file) => !inMaven(file)));
+    const builds = find(`**/{${GRADLE_FILES.join(",")}}`).filter((file) => !inMaven(file));
+    const text = cachedTextReader();
+    const gradle = topmost(builds).filter((marker) => {
+      const dir = path.posix.dirname(marker);
+      const own = builds.filter((file) => dir === "." || file.startsWith(`${dir}/`));
+      return !isAndroidBuild(
+        path.join(cwd, dir),
+        own.map((file) => path.join(cwd, file)),
+        text,
+      );
+    });
     return [...maven, ...gradle].map((marker) => ({ path: path.posix.dirname(marker), marker }));
   },
   configLines,

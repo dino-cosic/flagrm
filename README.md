@@ -487,8 +487,10 @@ Known limits:
   reported as leftovers.
 - `@ConfigurationProperties` fields and their getters are not followed.
 - Kotlin sources are only searched for leftovers.
-- Android builds need `adapter: generic`: `init` writes `java` for them, and
-  the default commands are not made for them.
+- Android builds need `adapter: generic`: the default commands are not made for
+  them, so `init` leaves out a Gradle build that applies an Android plugin,
+  plain JVM modules of the same build included. It doesn't see a plugin that
+  only a convention plugin of your own applies.
 - `mvn --fail-at-end` still skips the modules that depend on a failed one.
 - Gradle names a parameterized row without its method, so two parameterized
   methods of one class can hide a lost row behind each other.
