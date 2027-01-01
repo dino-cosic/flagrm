@@ -26,6 +26,21 @@ export function deadCodeCheck(v: VerifyContext): CheckResult {
   return checkResult("dead-code", summary, findings);
 }
 
+/**
+ * With nested projects, a file is in both: the findings an outer project
+ * repeats, to be left to the innermost one that reports them. What one project
+ * reports twice stays.
+ */
+function fromOuterProjects(diagnosed: Map<CheckFinding, string>): Set<CheckFinding> {
+  const key = (f: CheckFinding) => JSON.stringify([f.file, f.line, f.message]);
+  const inner = new Map<string, { project?: string; root: string }>();
+  for (const [f, root] of diagnosed) {
+    const kept = inner.get(key(f));
+    if (!kept || root.length > kept.root.length) inner.set(key(f), { project: f.project, root });
+  }
+  return new Set([...diagnosed.keys()].filter((f) => inner.get(key(f))?.project !== f.project));
+}
+
 function compilerFindings(v: VerifyContext): { findings: CheckFinding[]; summary: string; analyzed: boolean } {
   const sha = v.baseline.git.sha;
   if (!sha || !v.changedFiles) {
@@ -38,8 +53,9 @@ function compilerFindings(v: VerifyContext): { findings: CheckFinding[]; summary
       analyzed: false,
     };
   }
-  const findings: CheckFinding[] = [];
-  let count = 0;
+  let findings: CheckFinding[] = [];
+  /** The compiler's findings, with the root of the project that reported each. */
+  const diagnosed = new Map<CheckFinding, string>();
   let supported = false;
   const unread: string[] = [];
   /** Projects per reason their adapter can't look for unused code. */
@@ -96,16 +112,20 @@ function compilerFindings(v: VerifyContext): { findings: CheckFinding[]; summary
       });
     }
     for (const d of result.diagnostics) {
-      count++;
-      findings.push({
+      const finding: CheckFinding = {
         severity: result.compared ? "fail" : "warn",
         message: `${d.code} ${d.message}${result.compared ? "" : " (the baseline has no build log, so it may predate the removal)"}`,
         project: ctx.name,
         file: d.file,
         line: d.line,
-      });
+      };
+      diagnosed.set(finding, ctx.root);
+      findings.push(finding);
     }
   }
+  const repeated = fromOuterProjects(diagnosed);
+  const count = diagnosed.size - repeated.size;
+  if (repeated.size) findings = findings.filter((f) => !repeated.has(f));
   if (!supported) {
     return { findings, summary: "compiler diagnostics skipped: no adapter reports unused code here", analyzed: false };
   }

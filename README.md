@@ -516,6 +516,9 @@ project of its own. A project found this way, or by its `Pipfile` or
 files with code beside it: that one stays beside it, unless it is in one of the
 folders just named.
 
+When `init` writes a root project beside its services, give the root its own
+`build` and `test`, or `false`, if its commands shouldn't cover the services.
+
 - **Commands** run through the project's environment: `uv run --frozen`,
   `poetry run`, `pipenv run`, the `.venv` or `venv` Python, else `python3 -m`
   (`python -m` on Windows).

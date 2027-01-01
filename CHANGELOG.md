@@ -23,6 +23,8 @@ contain breaking changes.
 
 ### Fixed
 
+- With nested projects, `dead-code` reports an unused import or variable once,
+  under the inner project, not once for each project that holds the file.
 - `init` no longer says that it found no Angular or .NET project when it found
   none of any supported stack.
 
