@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 says what a minor release won't break. Before 1.0, a minor version could
 contain breaking changes.
 
-## [1.2.0] - 2027-01-01
+## Unreleased
 
 ### Added
 
@@ -16,6 +16,11 @@ contain breaking changes.
   (`const { newCheckout } = useFlags()`), matches them to `new-checkout` of any
   project, follows them into hooks and component props, and checks JavaScript
   and JSX for unused code. See the README's "React and Node".
+
+## [1.2.0] - 2027-01-01
+
+### Added
+
 - A `go` adapter. `init` writes one project per `go.mod`, built with
   `go build ./...` and tested with `go test -json ./...`. It follows a flag into
   variables, struct fields and wrappers, and reports unused imports and
