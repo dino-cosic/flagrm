@@ -22,6 +22,8 @@ contain breaking changes.
   system Python.
 - A JUnit results file whose tests print `<TestRun` is no longer taken for a
   TRX file and left unread.
+- A Python uv workspace member without its own type checker or pytest settings
+  gets them from the workspace root, not no build and test commands.
 
 ## [1.5.0] - 2027-01-01
 

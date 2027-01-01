@@ -143,7 +143,7 @@ const UNTYPED =
 function buildGaps(command: string | undefined, ctx: ProjectContext): BuildGap[] {
   if (!command) return [{ message: NO_CHECKER }];
   if (!/\bmypy\b/.test(command) || /--(?:strict|check-untyped-defs)\b/.test(command)) return [];
-  return mypyChecksUntyped(ctx.root) ? [] : [{ message: UNTYPED, changed: /\.py$/ }];
+  return mypyChecksUntyped(ctx.root, ctx.config.root) ? [] : [{ message: UNTYPED, changed: /\.py$/ }];
 }
 
 export const pythonAdapter: Adapter = {

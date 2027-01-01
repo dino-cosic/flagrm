@@ -525,7 +525,11 @@ When `init` writes a root project beside its services, give the root its own
   The lock file or `.venv` is looked for in the project's folder, then in the
   folders above up to the config's, and the nearest wins. One that belongs to
   another project above is left alone, unless the project is a member of its uv
-  workspace.
+  workspace. Such a member, when it configures no type checker or pytest of its
+  own, gets the ones the workspace root configures: the checker reads the
+  root's configuration and checks the member's folder, and pytest needs test files
+  (`test_*.py` or `*_test.py`) in the member. A root mypy configuration with a
+  relative `mypy_path` is not used.
 - **`build`** is the type checker the project configures: `mypy`, `pyright` or
   `ty check`. **`test`** is pytest, with results compared by test name.
 - **Unused imports and variables** in changed files come from the project's own

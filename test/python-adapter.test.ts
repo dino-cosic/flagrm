@@ -538,3 +538,83 @@ describe("the environment of a project below its workspace", () => {
     expect(configTemplate(detectProjects(tmp), undefined, tmp)).toContain("# test: uv run --frozen pytest");
   });
 });
+
+describe("the tools of a uv workspace member, configured at the workspace root", () => {
+  const ROOT = '[project]\nname = "ws"\n\n[tool.uv.workspace]\nmembers = ["packages/*"]\nexclude = ["packages/old"]\n';
+  const member = (name = "api", test = "tests/test_app.py") => {
+    write("uv.lock");
+    write(`packages/${name}/pyproject.toml`, `[project]\nname = "${name}"\n`);
+    write(`packages/${name}/${test}`, "def test_a():\n    pass\n");
+    return path.join(tmp, "packages", name);
+  };
+  const of = (dir: string) => pythonCommands(dir, "linux", tmp);
+
+  it.each([
+    [
+      "pyproject.toml",
+      '[tool.mypy]\nfiles = ["packages"]\n',
+      "uv run --frozen mypy --config-file ../../pyproject.toml .",
+    ],
+    ["mypy.ini", "[mypy]\npackages = api\n", "uv run --frozen mypy --config-file ../../mypy.ini ."],
+    ["setup.cfg", "[mypy]\nstrict = true\n", "uv run --frozen mypy --config-file ../../setup.cfg ."],
+    [
+      "mypy.ini",
+      "[mypy]\nmypy_path = $MYPY_CONFIG_FILE_DIR/src\n",
+      "uv run --frozen mypy --config-file ../../mypy.ini .",
+    ],
+    ["pyrightconfig.json", '{ "include": ["packages"] }\n', "uv run --frozen pyright -p ../.. ."],
+    ["pyproject.toml", "[tool.pyright]\n", "uv run --frozen pyright -p ../.. ."],
+    ["ty.toml", "", "uv run --frozen ty check --project ../.. ."],
+    ["pyproject.toml", "[tool.ty.rules]\n", "uv run --frozen ty check --project ../.. ."],
+  ])("takes the type checker from the root's %s", (file, text, build) => {
+    write("pyproject.toml", ROOT);
+    write(file, file === "pyproject.toml" ? `${ROOT}\n${text}` : text);
+    expect(of(member()).build).toBe(build);
+  });
+
+  it("leaves mypy out when the root's settings name paths relative to the root", () => {
+    write("pyproject.toml", `${ROOT}\n[tool.mypy]\nmypy_path = "src"\n\n[tool.ty]\n`);
+    expect(of(member()).build).toBeUndefined();
+  });
+
+  it("prefers the member's own configuration", () => {
+    write("pyproject.toml", `${ROOT}\n[tool.mypy]\n`);
+    const dir = member();
+    write("packages/api/pyrightconfig.json", "{}");
+    expect(of(dir).build).toBe("uv run --frozen pyright");
+  });
+
+  it.each([
+    ["pytest.ini", "[pytest]\n"],
+    ["pyproject.toml", '\n[dependency-groups]\ndev = ["pytest>=8"]\n'],
+    ["conftest.py", ""],
+  ])("runs pytest the root's %s names, in a member with test files", (file, text) => {
+    write("pyproject.toml", ROOT);
+    write(file, file === "pyproject.toml" ? `${ROOT}${text}` : text);
+    expect(of(member()).test).toBe("uv run --frozen pytest");
+    expect(of(member("web", "web/app_test.py")).test).toBe("uv run --frozen pytest");
+    expect(of(member("lib", "lib.py")).test).toBeUndefined();
+  });
+
+  it("takes no pytest from another member's conftest.py", () => {
+    write("pyproject.toml", ROOT);
+    member("web", "conftest.py");
+    expect(of(member()).test).toBeUndefined();
+  });
+
+  it("takes nothing from a folder the project is no workspace member of", () => {
+    write("pyproject.toml", `${ROOT}\n[tool.mypy]\n`);
+    write("pytest.ini", "[pytest]\n");
+    expect(of(member("old"))).toEqual({});
+    write("pyproject.toml", '[project]\nname = "ws"\n\n[tool.mypy]\n');
+    expect(of(member())).toEqual({});
+  });
+
+  it("reads whether mypy checks functions without annotations from the root", () => {
+    write("pyproject.toml", `${ROOT}\n[tool.mypy]\nstrict = true\n`);
+    member();
+    const ctx = projectContext("python", path.join(tmp, "packages", "api"), { name: "api" }, { root: tmp });
+    const command = "uv run --frozen mypy --config-file ../../pyproject.toml .";
+    expect(python.buildGaps?.(command, ctx)).toEqual([]);
+  });
+});
