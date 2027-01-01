@@ -276,3 +276,46 @@ describe("parseJUnit and what a test prints", () => {
     expect(performance.now() - started).toBeLessThan(2000);
   });
 });
+
+describe("the format of a result file is its root element's", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "flagrm-root-"));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const read = (text: string) => {
+    fs.writeFileSync(path.join(dir, "result.xml"), text);
+    return collectTestResults(path.join(dir, "result.xml"), 0)?.names;
+  };
+  const junit =
+    '<testsuite><testcase classname="C" name="t"><system-out><![CDATA[<TestRun></TestRun>]]></system-out></testcase></testsuite>';
+  const trx =
+    '<TestRun><Results><UnitTestResult testName="N.t" outcome="Passed"><Output><StdOut><![CDATA[<testsuite>]]></StdOut></Output></UnitTestResult></Results></TestRun>';
+
+  it.each([
+    ["", ""],
+    ["\uFEFF", "\r\n"],
+    ['<?xml version="1.0"?>\r\n<!-- <TestRun> -->\r\n', "\r\n"],
+    ['<?xml version="1.0"?><!DOCTYPE testsuite [ <!ELEMENT testsuite ANY> ]>', ""],
+  ])("reads a JUnit file that prints <TestRun (%j)", (prolog, end) => {
+    expect(read(`${prolog}${junit}${end}`)).toEqual(["C › t"]);
+  });
+
+  it.each(["", "\uFEFF", '<?xml version="1.0"?>\n<!-- <testsuite> -->\n'])(
+    "reads a TRX file that prints <testsuite (%j)",
+    (prolog) => {
+      expect(read(`${prolog}${trx}\n`)).toEqual(["N.t"]);
+    },
+  );
+
+  it.each([
+    junit.slice(0, -12),
+    trx.slice(0, -10),
+    "<?xml version='1.0'?><!-- <testsuite></testsuite>",
+    "<report><testsuite></testsuite></report>",
+  ])("leaves %j unread", (text) => {
+    expect(read(text)).toBeUndefined();
+  });
+});

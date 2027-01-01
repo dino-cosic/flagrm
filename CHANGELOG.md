@@ -20,6 +20,8 @@ contain breaking changes.
 - Python: a project below a uv workspace or a shared `.venv` runs its commands
   and Ruff through the `uv.lock`, lock file or `.venv` above it, instead of the
   system Python.
+- A JUnit results file whose tests print `<TestRun` is no longer taken for a
+  TRX file and left unread.
 
 ## [1.5.0] - 2027-01-01
 

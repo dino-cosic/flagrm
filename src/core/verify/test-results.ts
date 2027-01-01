@@ -245,16 +245,25 @@ export function parseJestJson(text: string): TestRunResults | undefined {
   return results;
 }
 
+/** What may stand before a document's root element (unterminated: to the end), or the root's name. */
+const PROLOG_OR_ROOT = /<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)|<![^>]*(?:>|$)|<([A-Za-z_][\w.:-]*)/g;
+
+/** The name of an XML document's root element. */
+function rootElement(xml: string): string | undefined {
+  for (const m of xml.matchAll(PROLOG_OR_ROOT)) if (m[1]) return m[1];
+  return undefined;
+}
+
 /**
  * One result file by its content: TRX, Jest JSON or JUnit XML. Undefined when
  * it can't be read as any, or the XML document isn't complete (still being written).
  */
 function parseResultFile(text: string): TestRunResults | undefined {
   if (/^\s*\{/.test(text)) return parseJestJson(text);
-  if (/<TestRun\b/.test(text)) return /<\/TestRun>\s*$/.test(text) ? parseTrx(text) : undefined;
-  return /<testsuites?\b/.test(text) && /(?:<\/testsuites?>|<testsuites?\b[^>]*\/>)\s*$/.test(text)
-    ? parseJUnit(text)
-    : undefined;
+  const root = rootElement(text);
+  if (root === "TestRun") return /<\/TestRun>\s*$/.test(text) ? parseTrx(text) : undefined;
+  if (root !== "testsuites" && root !== "testsuite") return undefined;
+  return /(?:<\/testsuites?>|<testsuites?\b[^>]*\/>)\s*$/.test(text) ? parseJUnit(text) : undefined;
 }
 
 /** Whether results name every test that ran (read from result files), not only the failing ones a log names. */
