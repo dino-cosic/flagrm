@@ -149,7 +149,7 @@ const CONFIG_KEY_TAIL = /^[ \t]*(?::(?=\s|$)|=(?!=))/;
  * nor is `sub-features.x` or `a[0].features.x`. These before it still name the
  * same property: `-D` and `--` on a command line, Quarkus profiles (`%dev.`,
  * `%dev,test.`), `systemProp.` (gradle.properties), `env.`, a Helm `.Values.`
- * and the path of a Helm `--set`.
+ * and the path of any item of a Helm `--set a=1,app.features.x=true`.
  */
 const PROPERTY_START = `(?:${[
   "(?<![\\w$])(?<![\\w$.\\-\\]][.\\-])",
@@ -157,7 +157,7 @@ const PROPERTY_START = `(?:${[
   "(?<=%[\\w\\-]+(?:,%?[\\w\\-]+)*[\"']?\\.)",
   "(?<=(?<![\\w$.\\-\\]])(?:systemProp|env|(?:\\$?\\.)?Values)\\.)",
   // Bounded, so that a long dotted line stays linear.
-  "(?<=--set(?:-string)?[ \\t=]+[\"']?(?:[\\w\\-]+\\.){1,12})",
+  "(?<=--set(?:-string|-json|-literal)?[ \\t=]+[\"']?(?:\\S{0,300},)?(?:[\\w\\-[\\]]+\\.){1,12})",
 ].join("|")})`;
 
 /**

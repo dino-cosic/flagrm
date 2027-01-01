@@ -747,6 +747,11 @@ describe("the text before a dotted property name", () => {
     "env.features.new-checkout=true",
     "value: {{ .Values.features.newCheckout }}",
     "run: helm upgrade x --set app.features.new-checkout=true",
+    "run: helm upgrade x --set a=1,app.features.new-checkout=true",
+    "run: helm upgrade x --set a=1,b.c=2,app.features.new-checkout=true",
+    "run: helm upgrade x --set apps[0].features.new-checkout=true",
+    "run: helm upgrade x --set-json app.features.new-checkout=true",
+    "run: helm upgrade x --set-literal app.features.new-checkout=true",
     "args: -features.new-checkout=true",
   ];
   const OTHER = [
@@ -755,6 +760,7 @@ describe("the text before a dotted property name", () => {
     "a[0].features.new-checkout=true",
     "my.env.features.new-checkout=true",
     "billing.%x.y.features.new-checkout=true",
+    "run: helm upgrade x --set a=1 -f b,billing.features.new-checkout=true",
   ];
 
   const hits = (line: string) => {
