@@ -206,3 +206,51 @@ describe("withLDConsumer", () => {
     expect(await one("function C({ flags }) { return flags.newCheckout; }\nwithRouter()(C);")).toEqual(NOTHING);
   });
 });
+
+describe("a flag read by its original key", () => {
+  const component = (body: string) => ({
+    "src/flags.ts": HOOK,
+    "src/A.tsx": `import { useAppFlags } from "./flags";\nexport const A = () => {\n  ${body}\n};\n`,
+  });
+
+  it.each([
+    ["an element access", 'return useFlags()["new-checkout"];'],
+    ["a template literal", "return useFlags()[`new-checkout`];"],
+    ["a variable", 'const flags = useFlags();\n  return flags["new-checkout"];'],
+    ["a hook", 'return useAppFlags()["new-checkout"];'],
+    ["a destructuring", 'const { "new-checkout": on } = useFlags();\n  return on;'],
+    ["a computed destructuring", 'const { ["new-checkout"]: on } = useFlags();\n  return on;'],
+    ["an assignment", 'let on;\n  ({ "new-checkout": on } = useFlags());\n  return on;'],
+  ])("is listed from %s", async (_name, body) => {
+    const projects = workspace(component(body));
+    expect((await buildInventory(projects)).flags.map((f) => f.flag)).toEqual(["new-checkout"]);
+    expect((await discoverCandidates(projects)).filter((c) => c.camelCased)).toEqual([]);
+  });
+
+  it("is the exact name, and a property beside it resolves to it", async () => {
+    const body = 'const flags = useFlags();\n  return flags["new_checkout"] && flags.newCheckout;';
+    expect(await read(component(body))).toEqual({ listed: ["new_checkout"], unsure: [] });
+  });
+
+  it.each([
+    ["a computed key", 'const key = "new-checkout";\n  return useFlags()[key];'],
+    ["a computed destructuring", "const { [key]: on } = useFlags();\n  return on;"],
+    ["a template with a placeholder", ["return useFlags()[`new-$", "{name}`];"].join("")],
+    ["a text with spaces", 'return useFlags()["new checkout"];'],
+    ["a promise member", 'const { "then": then } = useFlags();'],
+  ])("is not guessed from %s", async (_name, body) => {
+    expect(await read(component(body))).toEqual(NOTHING);
+  });
+
+  it("is followed into the local that takes it", () => {
+    const [{ adapter, ctx }] = workspace(component('const { "new-checkout": on } = useFlags();\n  return on;'));
+    const names = adapter.flow?.(ctx, [{ flag: "new-checkout", aliases: [] }]).names ?? [];
+    expect(names.map((n) => `${n.kind} ${n.name}`)).toEqual(["local on"]);
+  });
+
+  it("records no dotted name for a member read", () => {
+    const [{ adapter, ctx }] = workspace(component('const flags = useFlags();\n  return flags["new-checkout"];'));
+    const names = adapter.flow?.(ctx, [{ flag: "new-checkout", aliases: [] }]).names ?? [];
+    expect(names.map((n) => n.name)).not.toContain("flags.new-checkout");
+  });
+});

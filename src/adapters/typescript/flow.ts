@@ -119,7 +119,9 @@ function flagObjects(
     for (const { read, node } of project.reads(file)) {
       // Only what is certain may be recorded.
       if (read.uncertain) continue;
-      const flag = flagOfProperty(spelled.get(read.property) ?? [], read.property);
+      const flag = read.exact
+        ? flags.find((f) => f.flag === read.property)?.flag
+        : flagOfProperty(spelled.get(read.property) ?? [], read.property);
       if (!flag) continue;
       if (!ts.isBindingElement(node)) reads.set(node, flag);
       if (read.access) add({ flag, name: read.access, kind: "alias", file, line: read.line });

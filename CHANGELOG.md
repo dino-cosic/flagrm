@@ -32,6 +32,9 @@ contain breaking changes.
 - A Java enum constant with a key, `NEW_CHECKOUT("new-checkout")`, is now the
   flag `new-checkout`, not `NEW_CHECKOUT` (`baseline` takes either), so its
   settings are found; the removal passed with them left behind.
+- TypeScript: a flag read from a flag object by its own key
+  (`useFlags()["new-checkout"]`, `const { "new-checkout": on } = useFlags()`) is
+  listed, and `verify` fails while such a read is left.
 
 ## [1.5.0] - 2027-01-01
 

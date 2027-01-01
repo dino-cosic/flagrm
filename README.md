@@ -389,6 +389,8 @@ frameworks; a workspace is one project.
 A method called without arguments returns a flag object: in
 `const { newCheckout } = useFlags()` or `useFlags().newCheckout`, `newCheckout`
 is the flag of the config spelled that way (`new-checkout`, from any project).
+A key read by its own name (`useFlags()["new-checkout"]`,
+`const { "new-checkout": on } = useFlags()`) is that flag as written.
 A function of your own that only returns the object
 (`const useAppFlags = () => useFlags()`) counts too, and so does the `flags`
 prop of a `withLDConsumer` component. `verify` fails while such a read is left.
