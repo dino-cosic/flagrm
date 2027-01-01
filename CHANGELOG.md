@@ -6,16 +6,10 @@ All notable changes to this project are documented here. The format follows
 says what a minor release won't break. Before 1.0, a minor version could
 contain breaking changes.
 
-## [1.4.0] - 2027-01-01
+## Unreleased
 
 ### Added
 
-- `adapter: java` for Maven and Gradle projects, Spring included: default
-  build and test commands, flags in enums, `@ConditionalOnProperty`,
-  `@ConditionalOnBooleanProperty`, `@Value` and `application*`/`bootstrap*`
-  files, Spring's other spellings of a flag in `leftovers`, and the value
-  followed through Java code. `javac` reports no unused code, so `dead-code`
-  says `skipped`. The README lists the limits.
 - A `python` adapter. `init` detects Python projects, which get the project's
   own mypy, pyright or ty as `build`, pytest with results compared by name,
   unused imports and variables from the project's Ruff, flags from calls and
@@ -27,6 +21,17 @@ contain breaking changes.
   under the inner project, not once for each project that holds the file.
 - `init` no longer says that it found no Angular or .NET project when it found
   none of any supported stack.
+
+## [1.4.0] - 2027-01-01
+
+### Added
+
+- `adapter: java` for Maven and Gradle projects, Spring included: default
+  build and test commands, flags in enums, `@ConditionalOnProperty`,
+  `@ConditionalOnBooleanProperty`, `@Value` and `application*`/`bootstrap*`
+  files, Spring's other spellings of a flag in `leftovers`, and the value
+  followed through Java code. `javac` reports no unused code, so `dead-code`
+  says `skipped`. The README lists the limits.
 
 ## [1.3.0] - 2027-01-01
 
