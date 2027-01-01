@@ -40,6 +40,8 @@ contain breaking changes.
   script it can't read for certain runs as it is.
 - Go: a changed test file that holds only fuzz tests, examples or testify suite
   methods is no longer reported as not run when its tests ran.
+- Go: a deleted testify suite method (`TestCartSuite/TestOffPath`) counts as
+  deleted by the removal instead of unexplained.
 
 ## [1.5.0] - 2027-01-01
 

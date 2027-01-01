@@ -451,6 +451,9 @@ Known limits:
 - A flag passed on as a parameter is not followed.
 - The compiler accepts an unused unexported function, so it is only an orphan
   warning.
+- A deleted testify suite method is explained when the test function names its
+  suite (`new(CartSuite)`, `&CartSuite{}`). One built by a helper, or a method
+  the suite gets from an embedded type, stays unexplained.
 - Files behind a build tag that isn't set are searched for leftovers but not
   compiled. `go build` doesn't compile test files either, so an unused import
   there shows up as a test failure.

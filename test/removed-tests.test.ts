@@ -903,6 +903,86 @@ describe("tests matched by their declaration", () => {
     });
   });
 
+  describe("testify suites", () => {
+    const MOD = { "go.mod": "module example.com/shop\n\ngo 1.22\n" };
+    const head = 'package cart\n\nimport (\n\t"testing"\n\n\t"github.com/stretchr/testify/suite"\n)\n\n';
+    const type = (name: string) => `type ${name} struct{ suite.Suite }\n\n`;
+    const method = (name: string, of = "CartSuite") => `func (s *${of}) ${name}() {\n\ts.True(true)\n}\n\n`;
+    const runs = (body: string, test = "TestCartSuite") => `func ${test}(t *testing.T) {\n\t${body}\n}\n\n`;
+    const RUN = "suite.Run(t, new(CartSuite))";
+    const whole = (body = RUN, methods = method("TestOn") + method("TestOffPath")) =>
+      head + type("CartSuite") + runs(body) + methods;
+    const lost = ["example.com/shop/cart › TestCartSuite/TestOffPath"];
+    const file = "cart/cart_test.go";
+    const change = (before: Record<string, string>, after: Record<string, string | null>, removed = lost) =>
+      classify({ ...MOD, ...before }, after, removed);
+
+    it.each([
+      ["new", RUN],
+      ["a pointer literal", "suite.Run(t, &CartSuite{rate: 1})"],
+      ["a variable", "s := &CartSuite{}\n\tsuite.Run(t, s)"],
+    ])("counts a dropped method of the suite run with %s as deleted", (_name, body) => {
+      const result = change({ [file]: whole(body) }, { [file]: whole(body, method("TestOn")) });
+      expect(result).toMatchObject(deleted(lost));
+    });
+
+    it("counts its subtests, a value receiver and a renamed import too", () => {
+      const source = (methods: string) =>
+        whole("ts.Run(t, new(CartSuite))", methods)
+          .replace('"github.com', 'ts "github.com')
+          .replace("suite.Suite", "ts.Suite");
+      const removed = [`${lost[0]}/gift`];
+      const off = method("TestOffPath").replace("s *", "");
+      expect(change({ [file]: source(off) }, { [file]: source("") }, removed)).toMatchObject(deleted(removed));
+    });
+
+    it("finds the function that runs the suite in another file of the package", () => {
+      const methods = (names: string[]) => `package cart\n\n${names.map((n) => method(n)).join("")}`;
+      const files = { "cart/suite_test.go": head + type("CartSuite") + runs(RUN) };
+      const result = change({ ...files, [file]: methods(["TestOn", "TestOffPath"]) }, { [file]: methods(["TestOn"]) });
+      expect(result).toMatchObject(deleted(lost));
+    });
+
+    it("counts the method of a deleted file", () => {
+      const result = change(
+        {
+          "cart/suite_test.go": head + type("CartSuite") + runs(RUN),
+          [file]: `package cart\n\n${method("TestOffPath")}`,
+        },
+        { [file]: null },
+      );
+      expect(result).toMatchObject(deleted(lost));
+    });
+
+    const other = type("OtherSuite") + method("TestOffPath", "OtherSuite");
+
+    it("takes the suite the function runs when two have such a method", () => {
+      const without = whole(RUN, method("TestOn"));
+      expect(change({ [file]: whole() + other }, { [file]: without + other })).toMatchObject(deleted(lost));
+    });
+
+    it("leaves it unexplained when another suite loses the method", () => {
+      expect(change({ [file]: whole() + other }, { [file]: whole() })).toMatchObject(unexplained(lost));
+    });
+
+    it.each([
+      ["is still there", RUN, whole()],
+      ["is commented out", RUN, whole(RUN, `${method("TestOn")}// func (s *CartSuite) TestOffPath() {}\n`)],
+      ["moved within the package", RUN, whole(RUN, method("TestOn") + method("TestOffPath"))],
+      ["is run by a helper", "suite.Run(t, newSuite())", whole("suite.Run(t, newSuite())", method("TestOn"))],
+      ["is run by an unknown variable", "suite.Run(t, shared)", whole("suite.Run(t, shared)", method("TestOn"))],
+      ["is of a type no call runs", "t.Log()", whole("t.Log()", method("TestOn"))],
+    ])("leaves a method that %s unexplained", (_name, body, now) => {
+      expect(change({ [file]: whole(body) }, { [file]: now })).toMatchObject(unexplained(lost));
+    });
+
+    it("leaves it unexplained when the function runs two suites that have the method", () => {
+      const both = "suite.Run(t, new(CartSuite))\n\tsuite.Run(t, new(OtherSuite))";
+      const now = whole(both, method("TestOn")) + other;
+      expect(change({ [file]: whole(both) + other }, { [file]: now })).toMatchObject(unexplained(lost));
+    });
+  });
+
   describe("when the declaration can't be read with certainty (Go)", () => {
     const file = "cart_test.go";
     const lost = ["example.com/shop › TestPrice/off"];

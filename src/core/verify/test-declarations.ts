@@ -227,6 +227,7 @@ function goTestDirs(module: string, location: TestLocation): string[] {
 /** What one classification reads from disk, read once however many names ask. */
 const goCache = memo((_location: TestLocation) => ({
   testDirs: new Map<string, string[]>(),
+  packages: new Map<string, GoPackage>(),
   modules: new Map<string, { module: ReturnType<typeof goModule> }>(),
 }));
 
@@ -268,6 +269,121 @@ function namesGoPackage(owner: string, dir: string, location: TestLocation): boo
   );
 }
 
+// --- testify suites ------------------------------------------------------------
+
+/** The Go files of one directory: the tests as they were, and every file as it is. */
+interface GoPackage {
+  before: Code[];
+  now: Array<{ code: Code; source: string }>;
+}
+
+function goPackage(dir: string, location: TestLocation): GoPackage {
+  const cache = goCache(location).packages;
+  let known = cache.get(dir);
+  if (known) return known;
+  const changed = location.changed.filter((f) => path.dirname(path.join(location.root, f.rel)) === dir);
+  const edited = new Set(changed.map((f) => path.join(location.root, f.rel)));
+  const now = globSync("*.go", { cwd: dir, expandDirectories: false }).map((name) => {
+    const file = path.join(dir, name);
+    const source = fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+    return { file, source, code: lex(name, source) };
+  });
+  const before = [
+    ...changed.filter((f) => f.rel.endsWith("_test.go")).map((f) => lex(f.rel, f.before)),
+    ...now.filter((f) => f.file.endsWith("_test.go") && !edited.has(f.file)).map((f) => f.code),
+  ];
+  known = { before, now };
+  cache.set(dir, known);
+  return known;
+}
+
+const packageName = ({ text }: Code) => /^package\s+(\w+)/m.exec(text)?.[1];
+
+/** The types `file` declares a method `name` on. */
+function receivers({ text, code }: Code, name: string): string[] {
+  const declared = new RegExp(
+    `^func\\s*\\(\\s*(?:\\w+\\s+)?\\*?\\s*(\\w+)(?:\\[[^\\]]*\\])?\\s*\\)\\s*${escapeRegExp(name)}\\s*\\(`,
+    "gm",
+  );
+  return [...text.matchAll(declared)].flatMap((m) => (code[m.index] ? m[1] : []));
+}
+
+/** The body of the top-level function `name`. */
+function goFunction(file: Code, name: string): { from: number; to: number } | undefined {
+  const { text, code } = file;
+  for (const m of text.matchAll(new RegExp(`\\bfunc\\s+${escapeRegExp(name)}\\s*\\(`, "g"))) {
+    if (!code[m.index]) continue;
+    const params = inside(file, m.index + m[0].length - 1);
+    const open = params ? text.indexOf("{", params.to) : -1;
+    const body = open === -1 ? undefined : inside(file, open);
+    if (body) return body;
+  }
+  return undefined;
+}
+
+/** `new(CartSuite)` or `&CartSuite{`. */
+const NEW_SUITE = /^(?:new\(\s*(\w+)(?:\[[^\]]*\])?\s*\)|&\s*(\w+)(?:\[[^\]]*\])?\s*\{)/;
+
+/**
+ * The suite types the test function `name` hands to testify's `suite.Run`;
+ * none when one of them can't be told.
+ */
+function suitesRun(file: Code, name: string): string[] {
+  const body = goFunction(file, name);
+  const imported = /^[^\S\n]*(?:import\s+)?(?:(\w+)[^\S\n]+)?"github\.com\/stretchr\/testify\/suite"/m.exec(file.text);
+  if (!body || !imported) return [];
+  const { text, code } = file;
+  const within = text.slice(body.from, body.to);
+  const type = (expression: string) => {
+    const found = NEW_SUITE.exec(expression);
+    return found?.[1] ?? found?.[2];
+  };
+  const out: Array<string | undefined> = [];
+  for (const call of within.matchAll(new RegExp(`(?<![\\w.])${imported[1] ?? "suite"}\\.Run\\s*\\(`, "g"))) {
+    const at = body.from + call.index;
+    if (!code[at]) continue;
+    const args = inside(file, at + call[0].length - 1);
+    const suite = args ? split(file, args.from, args.to)[1] : undefined;
+    if (suite === undefined || !/^\w+$/.test(suite)) {
+      out.push(suite === undefined ? undefined : type(suite));
+      continue;
+    }
+    // A variable: every value the function gives it says which type it is.
+    const values = [...within.matchAll(new RegExp(`(?<![\\w.])${suite}\\s*:?=(?!=)\\s*`, "g"))]
+      .filter((m) => code[body.from + m.index])
+      .map((m) => type(within.slice(m.index + m[0].length)));
+    out.push(...(values.length ? values : [undefined]));
+  }
+  return out.every((t) => t !== undefined) ? out : [];
+}
+
+/**
+ * Whether `before`'s file lost the method `method` of the one suite that the
+ * test function `test` runs (`TestCartSuite/TestOne` in the results).
+ */
+function droppedSuiteMethod(test: string, method: string, before: Code, dir: string, location: TestLocation): boolean {
+  const own = receivers(before, method);
+  if (own.length === 0) return false;
+  const name = packageName(before);
+  const files = goPackage(dir, location);
+  // `cart_test` can hold types of the same names as `cart`.
+  const then = files.before.filter((f) => packageName(f) === name);
+  const declaring = new Set(then.flatMap((f) => receivers(f, method)));
+  const suites = [...new Set(then.flatMap((f) => suitesRun(f, test)))].filter((s) => declaring.has(s));
+  if (suites.length !== 1 || !own.includes(suites[0])) return false;
+  return !files.now.some(
+    ({ code, source }) =>
+      packageName(code) === name &&
+      (receivers(code, method).includes(suites[0]) ||
+        // Commented out, it was not deleted.
+        new RegExp(`func\\s*\\([^()]*\\b${suites[0]}\\b[^()]*\\)\\s*${method}\\s*\\(`).test(
+          commented({ ...code, text: source }),
+        )),
+  );
+}
+
+// --- Go tests and rows ---------------------------------------------------------
+
 /** `TestPrice` or `TestPrice/off`: the function, and the string literals in it that spell the subtest. */
 function goQuery(owner: string, own: string, rel: string, location: TestLocation): Query | undefined {
   if (!namesGoPackage(owner, path.dirname(path.join(location.root, rel)), location)) return undefined;
@@ -289,7 +405,9 @@ function goQuery(owner: string, own: string, rel: string, location: TestLocation
     }
     return undefined;
   };
+  const dir = path.dirname(path.join(location.root, rel));
   return (before, after) => {
+    if (segments.length > 1 && droppedSuiteMethod(segments[0], segments[1], before, dir, location)) return true;
     const was = find(before);
     const now = after && find(after);
     if (!was || !now) return was !== undefined;
