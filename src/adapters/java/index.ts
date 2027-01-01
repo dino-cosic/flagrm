@@ -12,6 +12,7 @@ import { relativePath } from "../../core/util.js";
 import { isAndroidBuild } from "./android.js";
 import { discoverJavaFlags } from "./discover.js";
 import { javaFlow } from "./flow.js";
+import { sectionFlag } from "./spring.js";
 
 /**
  * Sources, Spring configuration and templates. Build output holds copies of
@@ -147,6 +148,7 @@ export const javaAdapter: Adapter = {
   },
   discover: async (ctx) => discoverJavaFlags(ctx),
   configKeys: springSpellings,
+  sectionFlag,
   flow: javaFlow,
   defaultCommands: (ctx) => javaCommands(ctx.root, process.platform),
   unusedDiagnostics: () => ({ skipped: "javac reports no unused code" }),

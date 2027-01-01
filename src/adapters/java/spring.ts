@@ -12,6 +12,12 @@ import { annotations, type JavaSource, javaSource, literal, literals } from "./s
 
 const CONFIG_FILE = /^(?:application|bootstrap)(.*)\.(ya?ml|properties)$/i;
 const SECTION = /^(features?|feature-?flags?|toggles?)$/i;
+
+/** `new-checkout` of `features.new-checkout` or `app.toggles.new-checkout`. */
+export function sectionFlag(key: string): string | undefined {
+  const [name, section] = key.split(".").reverse();
+  return section && SECTION.test(section) ? name : undefined;
+}
 const BOOLEAN = /^(?:true|false|on|off|yes|no)$/i;
 const PLACEHOLDER = /^\$\{([^:{}]+)(?::([\s\S]*))?\}$/;
 /** Far more settings than a real file has; aliases of aliases double with every level. */

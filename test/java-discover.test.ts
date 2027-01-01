@@ -67,6 +67,95 @@ describe("enum flags", () => {
   });
 });
 
+describe("enum flags with a key", () => {
+  const enumFlags = async (...constants: string[]) => {
+    write("Feature.java", `enum Feature {\n  ${constants.join(",\n  ")};\n  Feature(String... s) {}\n}\n`);
+    return (await discover()).filter((c) => c.symbolKind === "enum-member").map((c) => [c.flag, c.symbol]);
+  };
+
+  it.each([
+    ['NEW_CHECKOUT("new-checkout")', "new-checkout"],
+    ['NEW_CHECKOUT("features.new-checkout")', "features.new-checkout"],
+    ['NEW_CHECKOUT(/* "old" */ "nc_v2", true)', "nc_v2"],
+    ['NEW_CHECKOUT("new-checkout", "Turns the new checkout on")', "new-checkout"],
+    ['NEW_CHECKOUT("payments", "new-checkout")', "new-checkout"],
+    ['NEW_CHECKOUT("features.newCheckout", "team.payments")', "features.newCheckout"],
+    // No string that is clearly the key.
+    ['NEW_CHECKOUT("payments", "web")', "NEW_CHECKOUT"],
+    ['NEW_CHECKOUT("Turns it on, for now")', "NEW_CHECKOUT"],
+    ['NEW_CHECKOUT(Keys.of("new-checkout"))', "NEW_CHECKOUT"],
+    ['NEW_CHECKOUT("new-" + SUFFIX)', "NEW_CHECKOUT"],
+    ["NEW_CHECKOUT(true)", "NEW_CHECKOUT"],
+    ['@Deprecated(since = "1.0") NEW_CHECKOUT', "NEW_CHECKOUT"],
+    ['NEW_CHECKOUT { String key() { return "x"; } }', "NEW_CHECKOUT"],
+  ])("reads %s as %s", async (constant, flag) => {
+    expect(await enumFlags(constant)).toEqual([[flag, "Feature.NEW_CHECKOUT"]]);
+  });
+
+  it("keeps the constants' names when they share a string", async () => {
+    expect(await enumFlags('SEARCH("web")', 'CART("web")', 'PAY("pay-v2")')).toEqual([
+      ["SEARCH", "Feature.SEARCH"],
+      ["CART", "Feature.CART"],
+      ["pay-v2", "Feature.PAY"],
+    ]);
+  });
+});
+
+describe("leftovers of an enum flag", () => {
+  const FLAG = "new-checkout";
+  const ENUM = `enum Feature {\n  NEW_CHECKOUT("${FLAG}");\n  Feature(String key) {}\n}\n`;
+
+  async function leftovers(left: Record<string, string>) {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: tmp });
+    write("flagrm.config.yaml", "projects:\n  - { name: api, adapter: java, path: ., build: false, test: false }\n");
+    write(".gitignore", ".flagrm/\n");
+    write("src/main/java/Feature.java", ENUM);
+    for (const rel of Object.keys(left)) write(rel, left[rel]);
+    git("init", "-q");
+    git("add", "-A");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "before");
+    const workspace = () => resolveProjects(loadConfig({}, tmp));
+    await takeBaseline(tmp, workspace(), FLAG, { checks: false });
+    write("src/main/java/Feature.java", "enum Feature {\n  ;\n}\n");
+    const { report } = await verifyFlag(tmp, workspace(), FLAG, { skip: ["build", "tests"], reuse: false });
+    const check = report.checks.find((c) => c.id === "leftovers");
+    return (check?.findings ?? []).map((f) => `${f.severity} ${path.basename(f.file as string)} ${f.message}`);
+  }
+
+  it.each([
+    ["application.yml", "features:\n  new-checkout: true\n"],
+    ["application.properties", "features.new-checkout=true\n"],
+    ["application.yml", "features:\n  newCheckout: true\n"],
+    ["application.yml", "features: {new-checkout: true}\n"],
+    ["application.properties", "app.toggles.newCheckout=false\n"],
+  ])("fails on a setting left under a section in %s: %j", async (name, text) => {
+    expect(await leftovers({ [`src/main/resources/${name}`]: text })).toEqual([
+      expect.stringMatching(new RegExp(`^fail ${name.replace(".", "\\.")} still `)),
+    ]);
+  });
+
+  it.each([
+    ["another flag's setting", { "src/main/resources/application.yml": "features:\n  new-checkout-v2: true\n" }],
+    ["a deeper setting", { "src/main/resources/application.yml": "features:\n  billing:\n    newCheckout: true\n" }],
+    [
+      "a property that is a flag of its own",
+      {
+        "src/main/resources/application.yml": "features:\n  newCheckout: true\n",
+        "src/main/java/B.java": 'class B { boolean on(Client c) { return c.isEnabled("features.newCheckout"); } }\n',
+      },
+    ],
+    [
+      "a flag spelled like it",
+      {
+        "src/main/resources/application.yml": "features:\n  newCheckout: true\n",
+        "src/main/java/B.java": 'class B { boolean on(Client c) { return c.isEnabled("newCheckout"); } }\n',
+      },
+    ],
+  ])("passes on %s", async (_name, left) => {
+    expect(await leftovers(left)).toEqual([]);
+  });
+});
+
 describe("@ConditionalOnProperty", () => {
   it.each([
     ['@ConditionalOnProperty("a.b")', ["a.b"]],

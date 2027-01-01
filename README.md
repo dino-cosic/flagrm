@@ -471,7 +471,13 @@ Besides flags passed to `isEnabled`, `boolVariation` and the like, flagrm finds
 members of enums named like a flag, feature or toggle, the keys of
 `@ConditionalOnProperty` and `@ConditionalOnBooleanProperty`, boolean `@Value`
 placeholders, and boolean settings of `application*` and `bootstrap*` files
-under a `features`, `feature-flags` or `toggles` section.
+under a `features`, `feature-flags` or `toggles` section. An enum constant with
+a key (`NEW_CHECKOUT("new-checkout")`) is the flag `new-checkout`: of several
+strings, the one with the words of the constant's name; a string that several
+constants share is not a key.
+For a flag without a section of its own, `leftovers` also fails on a setting
+such as `features.newCheckout` in those files, unless code reads that whole key
+as another flag.
 `leftovers` also fails on the flag under Spring's other spellings:
 `FEATURES_NEWCHECKOUT` and `FEATURES_NEW_CHECKOUT`, `features.newCheckout` in a
 configuration file, annotation or flag check, and inside a longer string

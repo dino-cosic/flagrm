@@ -66,6 +66,8 @@ export interface Adapter {
    * Later ones may be shared by two properties.
    */
   configKeys?(flag: string): string[];
+  /** The flag a configuration key names below a flags section (`features.new-checkout` → `new-checkout`). */
+  sectionFlag?(key: string): string | undefined;
   /** Candidate flag names for `flagrm list`. */
   discover(ctx: ProjectContext): Promise<FlagCandidate[]>;
   /**

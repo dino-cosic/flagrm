@@ -36,7 +36,10 @@ const SOURCES: Record<string, [string, string]> = {
 async function leftovers(adapter: string, left: Record<string, string>, flag = FLAG) {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: tmp });
   const globs = adapter === "generic" ? ', globs: ["**/*.{go,json}"]' : "";
-  write("flagrm.config.yaml", `projects:\n  - { name: a, adapter: ${adapter}, path: ., build: false, test: false${globs} }\n`);
+  write(
+    "flagrm.config.yaml",
+    `projects:\n  - { name: a, adapter: ${adapter}, path: ., build: false, test: false${globs} }\n`,
+  );
   write(".gitignore", ".flagrm/\n");
   const [file, text] = SOURCES[adapter];
   write(file, text.replaceAll(FLAG, flag));
@@ -52,7 +55,11 @@ async function leftovers(adapter: string, left: Record<string, string>, flag = F
   return {
     status: check?.status,
     findings: (check?.findings ?? []).map(
-      (f) => `${f.severity} ${path.relative(tmp, f.file as string).split(path.sep).join("/")} ${f.message}`,
+      (f) =>
+        `${f.severity} ${path
+          .relative(tmp, f.file as string)
+          .split(path.sep)
+          .join("/")} ${f.message}`,
     ),
     workspace,
   };

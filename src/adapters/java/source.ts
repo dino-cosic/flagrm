@@ -33,6 +33,30 @@ export interface Annotation {
   args: Map<string, string>;
 }
 
+/** The arguments between the parentheses at `open` and `close`, as written and without comments. */
+export function argumentsOf(
+  { text, mask, code }: Pick<JavaSource, "text" | "mask" | "code">,
+  open: number,
+  close: number,
+): string[] {
+  const out: string[] = [];
+  if (close - open > MAX_ARGUMENTS) return out;
+  let depth = 0;
+  let part = "";
+  for (let i = open + 1; i <= close; i++) {
+    const c = code[i] ? text[i] : "";
+    if (i === close || (c === "," && depth === 0)) {
+      out.push(part.trim());
+      part = "";
+      continue;
+    }
+    if (c && "([{".includes(c)) depth++;
+    else if (c && ")]}".includes(c)) depth--;
+    if (mask[i] !== LEX_COMMENT) part += text[i];
+  }
+  return out;
+}
+
 /** Every use of the annotations `names`, qualified or not, that has arguments. */
 export function annotations({ text, mask, code }: JavaSource, names: string[]): Annotation[] {
   if (names.length === 0) return [];
@@ -45,21 +69,10 @@ export function annotations({ text, mask, code }: JavaSource, names: string[]): 
     const close = pairs[open];
     if (close === -1 || close - open > MAX_ARGUMENTS) continue;
     const args = new Map<string, string>();
-    let depth = 0;
-    let part = "";
-    for (let i = open + 1; i <= close; i++) {
-      const c = code[i] ? text[i] : "";
-      if (i === close || (c === "," && depth === 0)) {
-        const argument = part.trim();
-        const named = /^([\w$]+)\s*=(?!=)/.exec(argument);
-        const value = argument.slice(named?.[0].length ?? 0).trim();
-        if (value) args.set(named?.[1] ?? "value", value);
-        part = "";
-        continue;
-      }
-      if (c && "([{".includes(c)) depth++;
-      else if (c && ")]}".includes(c)) depth--;
-      if (mask[i] !== LEX_COMMENT) part += text[i];
+    for (const argument of argumentsOf({ text, mask, code }, open, close)) {
+      const named = /^([\w$]+)\s*=(?!=)/.exec(argument);
+      const value = argument.slice(named?.[0].length ?? 0).trim();
+      if (value) args.set(named?.[1] ?? "value", value);
     }
     out.push({ index: m.index, end: close + 1, args });
   }

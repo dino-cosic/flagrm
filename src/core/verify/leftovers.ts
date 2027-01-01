@@ -106,8 +106,17 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
     const bound = c.source === "config" || c.source === "attribute" || c.source === "eval";
     return bound && own !== undefined && adapter?.configKeys?.(c.flag)[0] === own;
   };
+  // A setting under a flags section, where the flag's own name has none (an enum's `new-checkout` set as
+  // `features.newCheckout`). Code that reads the whole key by name makes it a flag of its own.
+  const readByName = new Set(candidates.filter((c) => c.source !== "config").map((c) => c.flag));
+  const underSection = (c: FlagCandidate) => {
+    if (c.source !== "config" || shared || v.flag.includes(".") || readByName.has(c.flag)) return false;
+    const name = properties.get(c.project)?.adapter.sectionFlag?.(c.flag);
+    return name !== undefined && camelKey(name) === key;
+  };
   for (const c of candidates) {
-    if (c.flag !== v.flag && !sameProperty(c) && !(c.camelCased && c.flag === key && !shared)) continue;
+    if (c.flag !== v.flag && !underSection(c) && !sameProperty(c) && !(c.camelCased && c.flag === key && !shared))
+      continue;
     const message = c.camelCased ? `still reads ${key} from a flag object` : `${STILL[c.source]} ${c.symbol ?? c.flag}`;
     add({ severity: "fail", project: c.project, file: c.file, line: c.line, message });
   }
