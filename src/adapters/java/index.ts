@@ -31,6 +31,29 @@ const JAVA_GLOBS = [
 const GRADLE_FILES = ["settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"];
 
 /**
+ * The topmost Gradle builds among `files` that aren't only Android's. A folder
+ * with its own settings file is a build of its own, judged without the build
+ * around it, and found when that one is left out.
+ */
+function javaBuilds(cwd: string, files: string[]): string[] {
+  const text = cachedTextReader();
+  const under = (dir: string) => (file: string) => dir === "." || file.startsWith(`${dir}/`);
+  const search = (inside: string[], below: boolean): string[] =>
+    topmost(inside).flatMap((marker) => {
+      const dir = path.posix.dirname(marker);
+      const all = inside.filter(under(dir));
+      const others = all
+        .filter((file) => path.posix.basename(file).startsWith("settings."))
+        .map((file) => path.posix.dirname(file))
+        .filter((other) => other !== dir);
+      const nested = all.filter((file) => others.some((other) => under(other)(file)));
+      const own = all.filter((file) => !nested.includes(file)).map((file) => path.join(cwd, file));
+      return isAndroidBuild(path.join(cwd, dir), own, text, below) ? search(nested, true) : [marker];
+    });
+  return search(files, false);
+}
+
+/**
  * The build, test and results of the Maven or Gradle project in `root`, with
  * its wrapper when it has one; none without a build file.
  */
@@ -101,7 +124,7 @@ export const javaAdapter: Adapter = {
   id: "java",
   defaultGlobs: JAVA_GLOBS,
   ignoreGlobs: SOURCE_IGNORE_GLOBS,
-  // Each topmost `pom.xml`, then the Gradle builds that no Maven project holds and that aren't Android's.
+  // Each topmost `pom.xml`, then the Gradle builds that no Maven project holds and that aren't only Android's.
   detect: ({ cwd, find }) => {
     const maven = topmost(find("**/pom.xml"));
     const inMaven = (file: string) =>
@@ -109,17 +132,10 @@ export const javaAdapter: Adapter = {
         const dir = path.posix.dirname(pom);
         return dir === "." || file.startsWith(`${dir}/`);
       });
-    const builds = find(`**/{${GRADLE_FILES.join(",")}}`).filter((file) => !inMaven(file));
-    const text = cachedTextReader();
-    const gradle = topmost(builds).filter((marker) => {
-      const dir = path.posix.dirname(marker);
-      const own = builds.filter((file) => dir === "." || file.startsWith(`${dir}/`));
-      return !isAndroidBuild(
-        path.join(cwd, dir),
-        own.map((file) => path.join(cwd, file)),
-        text,
-      );
-    });
+    const gradle = javaBuilds(
+      cwd,
+      find(`**/{${GRADLE_FILES.join(",")}}`).filter((file) => !inMaven(file)),
+    );
     return [...maven, ...gradle].map((marker) => ({ path: path.posix.dirname(marker), marker }));
   },
   configLines,

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { isAndroidBuild } from "../src/adapters/java/android.js";
 import { javaCommands } from "../src/adapters/java/index.js";
 import { ADAPTER_DEFAULTS } from "../src/core/adapter-defaults.js";
 import { ADAPTER_IDS } from "../src/core/config.js";
@@ -134,11 +135,107 @@ describe("detection of Android builds", () => {
     ]);
   });
 
-  it("leaves out a build that mixes Android and plain JVM modules", () => {
-    write("settings.gradle", "include ':app', ':core'\n");
-    write("app/build.gradle", "apply plugin: 'com.android.application'\n");
-    write("core/build.gradle", "plugins {\n  id 'java-library'\n}\n");
+  const APP = "apply plugin: 'com.android.application'\n";
+  const JAVA_BUILD = "plugins {\n  id 'java'\n}\n";
+  /** An Android build of its own, as the React Native and Capacitor templates have it. */
+  const androidBuild = (dir: string) => {
+    write(`${dir}/settings.gradle`, "include ':app'\n");
+    write(`${dir}/build.gradle`, "buildscript { dependencies { classpath 'com.android.tools.build:gradle:8.7.2' } }\n");
+    write(`${dir}/app/build.gradle`, APP);
+  };
+
+  it.each([
+    ["mobile", ["mobile"]],
+    ["web/android", ["web/android"]],
+    ["sample", ["sample"]],
+  ])("keeps a backend at the root with an Android build in %s", (_name, dirs) => {
+    write("settings.gradle", "rootProject.name = 'backend'\n");
+    write("build.gradle", JAVA_BUILD);
+    for (const dir of dirs) androidBuild(dir);
+    expect(java()).toEqual([["java", ".", "build.gradle"]]);
+  });
+
+  it("keeps a backend at the root with an Android example it doesn't include", () => {
+    write("settings.gradle", "");
+    write("build.gradle", JAVA_BUILD);
+    write("example/build.gradle", APP);
+    expect(java()).toEqual([["java", ".", "build.gradle"]]);
+  });
+
+  it.each([
+    "id 'java'",
+    'id("java-library")',
+    "id 'application'",
+    "id 'war'",
+    "id 'groovy'",
+    "id 'org.springframework.boot' version '3.5.0'",
+    'id("org.jetbrains.kotlin.jvm")',
+    'kotlin("jvm")',
+    "java",
+    "`java-library`",
+    "application",
+    "alias(libs.plugins.spring.boot)",
+  ])("keeps a build that mixes Android with a module applying %s", (plugin) => {
+    write("gradle/libs.versions.toml", '[plugins]\nspring-boot = { id = "org.springframework.boot" }\n');
+    write("settings.gradle.kts", 'include(":app", ":core")\n');
+    write("app/build.gradle", APP);
+    write("core/build.gradle.kts", `plugins {\n  ${plugin}\n}\n`);
+    expect(java()).toEqual([["java", ".", "settings.gradle.kts"]]);
+  });
+
+  it.each(["plugins { java }\n", "subprojects { apply plugin: 'java' }\n", 'apply(plugin = "java-library")\n'])(
+    "keeps a build whose root alone says %j",
+    (root) => {
+      write("build.gradle.kts", root);
+      write("app/build.gradle", APP);
+      expect(java()).toEqual([["java", ".", "build.gradle.kts"]]);
+    },
+  );
+
+  it("keeps a build with a module that only a convention plugin describes", () => {
+    write("settings.gradle", "include ':app', ':server'\n");
+    write("app/build.gradle", APP);
+    write("server/build.gradle", "plugins {\n  id 'shop.jvm-conventions'\n}\n");
+    expect(java()).toEqual([["java", ".", "settings.gradle"]]);
+  });
+
+  it("applies nothing with apply false", () => {
+    write(
+      "build.gradle",
+      "plugins {\n  id 'java' apply false\n  id 'org.springframework.boot' version '3' apply false\n}\n",
+    );
+    write("app/build.gradle", APP);
     expect(detected()).toEqual([]);
+  });
+
+  it("keeps a build that only declares the Android plugin beside a Java module", () => {
+    write("build.gradle", "plugins {\n  id 'com.android.application' apply false\n}\n");
+    write("core/build.gradle", JAVA_BUILD);
+    expect(java()).toEqual([["java", ".", "build.gradle"]]);
+  });
+
+  it("finds a Java build of its own below an Android app at the root", () => {
+    write("settings.gradle", "include ':app'\n");
+    write("app/build.gradle", APP);
+    write("server/settings.gradle", "");
+    write("server/build.gradle", JAVA_BUILD);
+    expect(detected()).toEqual([["java", "server", "server/build.gradle"]]);
+  });
+
+  it("doesn't take an Android build's own plugin build for a project", () => {
+    write("settings.gradle.kts", 'includeBuild("build-logic")\ninclude(":app")\n');
+    write("app/build.gradle", APP);
+    write("build-logic/settings.gradle.kts", "");
+    write("build-logic/convention/build.gradle.kts", "plugins {\n  `kotlin-dsl`\n}\n");
+    write("buildSrc/build.gradle.kts", "plugins {\n  `kotlin-dsl`\n}\n");
+    expect(detected()).toEqual([]);
+  });
+
+  it("keeps a build with a file it can't read", () => {
+    const text = (file: string) => (file.endsWith("build.gradle") ? APP : undefined);
+    const files = [path.join(tmp, "build.gradle"), path.join(tmp, "core", "build.gradle.kts")];
+    expect(isAndroidBuild(tmp, files, text)).toBe(false);
+    expect(isAndroidBuild(tmp, files.slice(0, 1), text)).toBe(true);
   });
 
   it("gives a React Native repository only its JavaScript project", () => {
@@ -154,7 +251,10 @@ describe("detection of Android builds", () => {
 
   it("reads large build files in linear time", () => {
     const space = " ".repeat(200_000);
-    write("build.gradle", `id${space}x\napply${space}x\nclasspath${space}x\nalias${space}x\n${"id ".repeat(100_000)}`);
+    write(
+      "build.gradle",
+      `id${space}x\napply${space}x\nclasspath${space}x\nalias${space}x\n${"id ".repeat(100_000)}\n${"id 'x' ".repeat(20_000)}\n${"plugins { ".repeat(20_000)}${" }".repeat(20_000)}`,
+    );
     write("gradle/libs.versions.toml", `a = {${"{".repeat(200_000)}\n${space}x\n`);
     const started = Date.now();
     expect(detected()).toEqual([["java", ".", "build.gradle"]]);
