@@ -28,7 +28,9 @@ import {
   type ParameterizedTest,
   READABLE_BASELINE_VERSIONS,
   type RecordedName,
+  type UnknownFlag,
 } from "./types.js";
+import { unknownFlag } from "./unknown-flag.js";
 import { readJson, relativePath, splitList, writeJsonFile } from "./util.js";
 import { shortTestNames } from "./verify/test-results.js";
 
@@ -203,6 +205,7 @@ export function writeBaseline(
     schemaVersion: JSON_SCHEMA_VERSION,
     flag,
     ...(flow?.key ? { key: flow.key } : {}),
+    ...(flow?.unknownFlag ? { unknownFlag: flow.unknownFlag } : {}),
     createdAt: new Date().toISOString(),
     projects: projects.map(({ ctx }) => ({ name: ctx.name, adapter: ctx.project.adapter })),
     git,
@@ -230,6 +233,7 @@ export interface FlagDiscovery {
   parameterizedTests: ParameterizedTest[];
   /** The flag's key, when the name asked for is its constant's. */
   key?: string;
+  unknownFlag?: UnknownFlag;
 }
 
 /** The key of the flag whose constant is named `flag`; a `UsageError` when constants of that name have several. */
@@ -272,7 +276,14 @@ export async function discoverFlag(projects: Workspace, flag: string): Promise<F
     .map(({ record: _record, ...name }) => name)
     .filter((n, i, all) => all.findIndex((m) => m.name === n.name && m.file === n.file) === i);
   const parameterizedTests = entries.flatMap((e) => e.parameterizedTests);
-  return { names, suggestedNames, parameterizedTests, ...(declared === undefined ? {} : { key: declared }) };
+  const unknown = declared === undefined ? unknownFlag(projects, inventory, flag) : undefined;
+  return {
+    names,
+    suggestedNames,
+    parameterizedTests,
+    ...(declared === undefined ? {} : { key: declared }),
+    ...(unknown ? { unknownFlag: unknown } : {}),
+  };
 }
 
 /** A flow name as recorded: an alias everywhere; a wrapper, a local, parameter or field only in its own file. */

@@ -109,6 +109,7 @@ export function printBaseline(baseline: Baseline, file: string): void {
   }
   const note = reusedNote(checks ?? [], baseline.createdAt);
   if (note) console.log(`  ${pc.dim(note)}`);
+  if (baseline.unknownFlag) console.log(`  ${pc.yellow(`! ${baseline.unknownFlag.message}`)}`);
   if (baseline.key) console.log(`  ${baseline.flag} is the constant of flag ${baseline.key}: both are checked`);
   if (baseline.names.length) {
     const names = baseline.names.map((n) =>

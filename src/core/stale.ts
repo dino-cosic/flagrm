@@ -146,8 +146,8 @@ function evaluateFlag(flag: SourceFlag, match: KeyMatch, conditions: StaleCondit
   return { ...base, verdict: reasons.length ? "keep" : "remove", reasons };
 }
 
-/** Up to three names closest to `name` (normalized edit distance), for a "did you mean". */
-export function closestNames(name: string, names: string[]): string[] {
+/** Up to three names closest to `name` (normalized edit distance, at most `max`), for a "did you mean". */
+export function closestNames(name: string, names: string[], max = Number.POSITIVE_INFINITY): string[] {
   const target = normalizeName(name);
   const distance = (a: string, b: string) => {
     let row = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -162,6 +162,7 @@ export function closestNames(name: string, names: string[]): string[] {
   };
   return [...new Set(names)]
     .map((n) => ({ n, d: distance(target, normalizeName(n)) }))
+    .filter((x) => x.d <= max)
     .sort((a, b) => a.d - b.d || a.n.localeCompare(b.n))
     .slice(0, 3)
     .map((x) => x.n);

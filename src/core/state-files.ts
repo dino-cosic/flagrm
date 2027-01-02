@@ -131,6 +131,7 @@ const baseline = object(
   },
   {
     key: string,
+    unknownFlag: object({ message: string, suggestions: arrayOf(string) }),
     checks: arrayOf(checkRun),
     config: configSnapshot,
     acceptedConfig: configSnapshot,

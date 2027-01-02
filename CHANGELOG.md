@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 says what a minor release won't break. Before 1.0, a minor version could
 contain breaking changes.
 
+## Unreleased
+
+### Added
+
+- `baseline` warns when the flag is in no project, such as a mistyped name, and
+  suggests similar ones; `verify` repeats the warning instead of passing without
+  a word. For a constant's name (`NewCheckout`), it names the constant's flag.
+
 ## [1.5.1] - 2027-01-01
 
 ### Fixed
