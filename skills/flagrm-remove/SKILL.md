@@ -30,7 +30,7 @@ Several flags (`/flagrm-remove A B C`): read [batch.md](batch.md) first; it runs
 
 ## 2. Baseline
 
-`flagrm baseline <flag> --json` records the git commit, build and test results and the flag's `names[]`.
+`flagrm baseline <flag> --json` records the git commit, build and test results and the flag's `names[]`. An `unknownFlag`: the name is mistyped or not in the code. Stop, show `message` and ask; never go on with a guessed name.
 A `checks[]` entry with a non-zero `exitCode` and a `failure`: a setup problem. Show the user `failure.message` (and `flagrm scope`); once fixed, rerun with `--force`.
 Without `failure`: a build, stop. Tests: stop if the failures (`results.failedTests`) could cover the flag's code; else ask the user to accept them as known, and on a yes run `flagrm baseline <flag> --accept failures`.
 

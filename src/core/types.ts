@@ -273,12 +273,22 @@ export interface RecordedName {
   file?: string;
 }
 
+/** The name given to `baseline` is no flag that discovery knows, and no file holds it. */
+export interface UnknownFlag {
+  /** What is wrong with the name, for the user. */
+  message: string;
+  /** Known flags it may stand for. */
+  suggestions: string[];
+}
+
 /** `.flagrm/<flag>/baseline.json`: the state of the code before the removal. */
 export interface Baseline {
   schemaVersion: number;
   flag: string;
   /** The flag's key, when {@link flag} is the name of the constant that declares it. */
   key?: string;
+  /** Set when the flag was not found before the removal. */
+  unknownFlag?: UnknownFlag;
   createdAt: string;
   projects: Array<{ name: string; adapter: AdapterId }>;
   git: GitState;

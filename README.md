@@ -268,7 +268,8 @@ so stdout keeps only the `--json` or `--md` output.
   parameter or field is checked only in its own file, and an Angular
   component's template); generic or ambiguous ones are listed as
   `suggestedNames`, with `parameterizedTests` that pass the value as a
-  literal.
+  literal. When no project holds the flag, it warns (`unknownFlag` in
+  `--json`) and suggests similar names, and `verify` repeats the warning.
   - `--name X --kind alias|wrapper` adds names to an existing baseline (a name
     whose declaration reads only other flags is refused); `--file`
     (repeatable) limits `--name` entries to those files (and records them as

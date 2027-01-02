@@ -132,6 +132,10 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
     add({ severity: "fail", project: c.project, file: c.file, line: c.line, message });
   }
 
+  // Nothing is left of a name that was never there. Names the agent recorded show what was removed.
+  const { unknownFlag, names } = v.baseline;
+  const unknown = unknownFlag && !names.some((n) => n.source === "agent") ? unknownFlag : undefined;
+
   const fails = findings.filter((f) => f.severity === "fail").length;
   const warns = findings.length - fails;
   const summary =
@@ -147,5 +151,13 @@ export async function leftoversCheck(v: VerifyContext): Promise<CheckResult> {
   const offTests = deletedTextFindings(v);
   const offCount = offTests.filter((f) => f.severity === "warn").length;
   const withOff = offCount ? `${summary}; ${plural(offCount, "warning")} about tests of deleted text` : summary;
-  return checkResult("leftovers", withOff, [...findings, ...offTests, ...configFindings(v, "leftovers")]);
+  const notFound: CheckFinding[] = unknown
+    ? [{ severity: "warn", message: `At the baseline: ${unknown.message}` }]
+    : [];
+  return checkResult("leftovers", unknown && !findings.length ? "the flag was not found at the baseline" : withOff, [
+    ...notFound,
+    ...findings,
+    ...offTests,
+    ...configFindings(v, "leftovers"),
+  ]);
 }
