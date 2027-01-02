@@ -150,15 +150,60 @@ export function splitFailures(baseline: string[], now: string[]): { known: strin
   return out;
 }
 
-/** One `<testcase>` per test; a `<failure>`/`<error>` child fails it, `<skipped>` skips it. */
+/**
+ * What {@link parseJUnit} reads: the openers of comments and CDATA, the tags of
+ * a test case and of its output, and the elements that fail or skip it.
+ */
+const JUNIT_TOKEN =
+  /<!--|<!\[CDATA\[|<testcase\b([^>]*)>|<\/testcase>|<(system-out|system-err)\b([^>]*)>|<\/(system-out|system-err)\s*>|<(failure|error|skipped)\b/g;
+
+/**
+ * One `<testcase>` per test; a `<failure>`/`<error>` element fails it,
+ * `<skipped>` skips it. What a test prints (comments, CDATA, `<system-out>` and
+ * `<system-err>`) is no element of it.
+ */
 export function parseJUnit(xml: string): TestRunResults {
   const results = empty();
-  for (const m of xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
-    const attrs = attributes(m[1]);
+  // A terminator that is missing once is missing for every later opener too.
+  const unterminated = new Set<string>();
+  const lastClose = (name: string) => xml.lastIndexOf(`</${name}`);
+  const closes = { "system-out": lastClose("system-out"), "system-err": lastClose("system-err") };
+  let test: { attrs: string; found: Set<string> } | undefined;
+  /** The output element the scan is inside, and the elements seen there: they count if it is never closed. */
+  let output: { name: string; found: string[] } | undefined;
+  const finish = () => {
+    if (!test) return;
+    const attrs = attributes(test.attrs);
     const name = [attrs.classname, attrs.name].filter(Boolean).join(JUNIT_SEPARATOR);
-    const body = m[2] ?? "";
-    const kind = /<(?:failure|error)\b/.test(body) ? "failed" : /<skipped\b/.test(body) ? "skipped" : "passed";
-    record(results, name, kind);
+    const { found } = test;
+    const failed = found.has("failure") || found.has("error");
+    record(results, name, failed ? "failed" : found.has("skipped") ? "skipped" : "passed");
+    test = undefined;
+  };
+  const token = new RegExp(JUNIT_TOKEN);
+  for (let m = token.exec(xml); m; m = token.exec(xml)) {
+    const [tag, testAttrs, opened, openedRest, closed, element] = m;
+    if (tag === "<!--" || tag === "<![CDATA[") {
+      const terminator = tag === "<!--" ? "-->" : "]]>";
+      const end = unterminated.has(terminator) ? -1 : xml.indexOf(terminator, token.lastIndex);
+      if (end === -1) unterminated.add(terminator);
+      else token.lastIndex = end + terminator.length;
+    } else if (tag === "</testcase>") {
+      for (const name of output?.found ?? []) test?.found.add(name);
+      output = undefined;
+      finish();
+    } else if (output) {
+      if (closed === output.name) output = undefined;
+      else if (element) output.found.push(element);
+    } else if (testAttrs !== undefined) {
+      if (test) continue;
+      const empty = testAttrs.endsWith("/");
+      test = { attrs: empty ? testAttrs.slice(0, -1) : testAttrs, found: new Set() };
+      if (empty) finish();
+    } else if (opened) {
+      const name = opened as keyof typeof closes;
+      if (!openedRest.endsWith("/") && closes[name] > m.index) output = { name, found: [] };
+    } else if (element) test?.found.add(element);
   }
   return results;
 }
@@ -200,16 +245,25 @@ export function parseJestJson(text: string): TestRunResults | undefined {
   return results;
 }
 
+/** What may stand before a document's root element (unterminated: to the end), or the root's name. */
+const PROLOG_OR_ROOT = /<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)|<![^>]*(?:>|$)|<([A-Za-z_][\w.:-]*)/g;
+
+/** The name of an XML document's root element. */
+function rootElement(xml: string): string | undefined {
+  for (const m of xml.matchAll(PROLOG_OR_ROOT)) if (m[1]) return m[1];
+  return undefined;
+}
+
 /**
  * One result file by its content: TRX, Jest JSON or JUnit XML. Undefined when
  * it can't be read as any, or the XML document isn't complete (still being written).
  */
 function parseResultFile(text: string): TestRunResults | undefined {
   if (/^\s*\{/.test(text)) return parseJestJson(text);
-  if (/<TestRun\b/.test(text)) return /<\/TestRun>\s*$/.test(text) ? parseTrx(text) : undefined;
-  return /<testsuites?\b/.test(text) && /(?:<\/testsuites?>|<testsuites?\b[^>]*\/>)\s*$/.test(text)
-    ? parseJUnit(text)
-    : undefined;
+  const root = rootElement(text);
+  if (root === "TestRun") return /<\/TestRun>\s*$/.test(text) ? parseTrx(text) : undefined;
+  if (root !== "testsuites" && root !== "testsuite") return undefined;
+  return /(?:<\/testsuites?>|<testsuites?\b[^>]*\/>)\s*$/.test(text) ? parseJUnit(text) : undefined;
 }
 
 /** Whether results name every test that ran (read from result files), not only the failing ones a log names. */

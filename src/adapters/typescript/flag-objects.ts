@@ -1,17 +1,21 @@
 /**
  * Flags read as properties of the object a configured method returns when it is
  * called without arguments: `const { newCheckout } = useFlags()`,
- * `flags.newCheckout`, `useFlags().newCheckout`. Parsed, never type-checked.
+ * `flags.newCheckout`, `useFlags().newCheckout`, and by the flag's own key,
+ * `useFlags()["new-checkout"]`. Parsed, never type-checked.
  */
 
 import ts from "typescript";
+import { camelKey } from "../../core/flag-words.js";
 import { memo } from "../../core/memo.js";
 import { type FlagCall, lookup, patternNames } from "./wrappers.js";
 
-export { camelKey } from "../../core/flag-words.js";
+export { camelKey };
 
 export interface FlagObjectRead {
   property: string;
+  /** The property is a string that no camel-casing gives (`new-checkout`, `new_checkout`): the flag's own key. */
+  exact?: boolean;
   /** Local name, for destructuring. */
   binding?: string;
   /** `flags.newCheckout`, for member reads. */
@@ -30,6 +34,22 @@ export interface FlagReadNode {
 /** Members of a promise or of any object, which are no flags. */
 const NOT_FLAGS = new Set(["then", "catch", "finally", "toString", "toJSON", "valueOf"]);
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+/** A text with spaces or none at all is no flag key. */
+const KEY = /^\S+$/;
+
+type Key = Pick<FlagObjectRead, "property" | "exact">;
+
+const exactKey = (property: string) => (camelKey(property) === property ? {} : { exact: true });
+
+/** The flag a property name written as `name` or `"name"` stands for, if it can be one. */
+function keyOf(name: ts.Node): Key | undefined {
+  const node = ts.isComputedPropertyName(name) ? name.expression : name;
+  // `[key]` names whatever the variable holds.
+  if (!ts.isStringLiteralLike(node) && !(node === name && ts.isIdentifier(node))) return undefined;
+  const property = node.text;
+  if (!KEY.test(property) || NOT_FLAGS.has(property)) return undefined;
+  return { property, ...(ts.isStringLiteralLike(node) ? exactKey(property) : {}) };
+}
 
 /** What is known about an expression that may hold a flag object. */
 interface Origin {
@@ -122,17 +142,16 @@ function wrapped(node: ts.Expression, origin: Origin = CERTAIN): { object: ts.Ex
 /** The member `object.x` or `object["x"]` reads, unless it is called. */
 function memberRead(
   object: ts.Expression,
-): { node: ts.PropertyAccessExpression | ts.ElementAccessExpression; property: string } | undefined {
+): { node: ts.PropertyAccessExpression | ts.ElementAccessExpression; key: Key } | undefined {
   const node = object.parent;
-  let property: string | undefined;
-  if (ts.isPropertyAccessExpression(node) && node.expression === object) property = node.name.text;
+  let key: Key | undefined;
+  if (ts.isPropertyAccessExpression(node) && node.expression === object) key = keyOf(node.name);
   else if (ts.isElementAccessExpression(node) && node.expression === object) {
-    const key = node.argumentExpression;
-    if (ts.isStringLiteralLike(key)) property = key.text;
+    if (ts.isStringLiteralLike(node.argumentExpression)) key = keyOf(node.argumentExpression);
   } else return undefined;
-  if (property === undefined || !IDENTIFIER.test(property) || NOT_FLAGS.has(property)) return undefined;
+  if (!key || (!key.exact && !IDENTIFIER.test(key.property))) return undefined;
   if (ts.isCallExpression(node.parent) && node.parent.expression === node) return undefined;
-  return { node, property };
+  return { node, key };
 }
 
 /** The names `node` binds for what is inside it: a function's parameters, a block's variables. */
@@ -207,10 +226,10 @@ export function flagReadNodes(
   const destructured = (pattern: ts.ObjectBindingPattern, origin: Origin) => {
     for (const element of pattern.elements) {
       if (element.dotDotDotToken) continue;
-      const key = element.propertyName ?? element.name;
-      if (!ts.isIdentifier(key) || NOT_FLAGS.has(key.text)) continue;
+      const key = keyOf(element.propertyName ?? element.name);
+      if (!key) continue;
       const binding = ts.isIdentifier(element.name) ? element.name.text : undefined;
-      add({ property: key.text, ...(binding ? { binding } : {}) }, element, origin);
+      add({ ...key, ...(binding ? { binding } : {}) }, element, origin);
     }
   };
 
@@ -219,11 +238,11 @@ export function flagReadNodes(
     for (const element of pattern.properties) {
       const shorthand = ts.isShorthandPropertyAssignment(element);
       if (!shorthand && !ts.isPropertyAssignment(element)) continue;
-      const key = element.name;
-      if (!ts.isIdentifier(key) || NOT_FLAGS.has(key.text)) continue;
-      const value = shorthand ? key : element.initializer;
+      const key = keyOf(element.name);
+      if (!key) continue;
+      const value = shorthand ? element.name : element.initializer;
       const binding = ts.isIdentifier(value) ? value.text : undefined;
-      add({ property: key.text, ...(binding ? { binding } : {}) }, element, origin);
+      add({ ...key, ...(binding ? { binding } : {}) }, element, origin);
     }
   };
 
@@ -268,8 +287,10 @@ export function flagReadNodes(
   const used = (object: ts.Expression, origin: Origin, access?: string) => {
     const member = memberRead(object);
     if (member) {
-      const named = access ? { access: `${access}.${member.property}` } : {};
-      add({ property: member.property, ...named }, member.node, origin);
+      // `flags.new-checkout` would be no name the code holds.
+      const named =
+        access && IDENTIFIER.test(member.key.property) ? { access: `${access}.${member.key.property}` } : {};
+      add({ ...member.key, ...named }, member.node, origin);
     } else taken(object, origin);
   };
 

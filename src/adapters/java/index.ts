@@ -12,6 +12,7 @@ import { relativePath } from "../../core/util.js";
 import { isAndroidBuild } from "./android.js";
 import { discoverJavaFlags } from "./discover.js";
 import { javaFlow } from "./flow.js";
+import { sectionFlag } from "./spring.js";
 
 /**
  * Sources, Spring configuration and templates. Build output holds copies of
@@ -122,6 +123,7 @@ function springSpellings(flag: string): string[] {
 
 export const javaAdapter: Adapter = {
   id: "java",
+  searchesJson: true,
   defaultGlobs: JAVA_GLOBS,
   ignoreGlobs: SOURCE_IGNORE_GLOBS,
   // Each topmost `pom.xml`, then the Gradle builds that no Maven project holds and that aren't only Android's.
@@ -146,6 +148,7 @@ export const javaAdapter: Adapter = {
   },
   discover: async (ctx) => discoverJavaFlags(ctx),
   configKeys: springSpellings,
+  sectionFlag,
   flow: javaFlow,
   defaultCommands: (ctx) => javaCommands(ctx.root, process.platform),
   unusedDiagnostics: () => ({ skipped: "javac reports no unused code" }),

@@ -47,6 +47,28 @@ describe("testFileRan", () => {
   });
 });
 
+describe("testFileRan for Go", () => {
+  const go = (body: string) => file("cart/cart_test.go", `package cart\n\n${body}\n`);
+
+  it.each([
+    ["a fuzz test", "func FuzzParse(f *testing.F) {}", "example.com/shop/cart › FuzzParse/seed#0"],
+    ["an example", "func ExampleCart_total() {}", "example.com/shop/cart › ExampleCart_total"],
+    ["a suite method", "func (s *CartSuite) TestOne() {}", "example.com/shop/cart › TestCartSuite/TestOne"],
+    ["a value receiver", "func (CartSuite) TestOne() {}", "TestCartSuite/TestOne/sub"],
+  ])("finds %s among the results", (_name, body, name) => {
+    expect(testFileRan(go(body), tmp, [name])).toBe(true);
+  });
+
+  it.each([
+    ["a fuzz test", "func FuzzParse(f *testing.F) {}", "example.com/shop › FuzzParseAll"],
+    ["an example", "func Example() {}", "example.com/shop › TestExample"],
+    ["a suite method", "func (s *CartSuite) TestOne() {}", "example.com/shop › TestCartSuite/TestOneMore"],
+    ["a method no suite runs", "func (c *Client) TestConnection() {}", "example.com/shop › TestConnection"],
+  ])("doesn't take another test for %s", (_name, body, name) => {
+    expect(testFileRan(go(body), tmp, [name])).toBe(false);
+  });
+});
+
 /** The files a passing test run that ran none of them is warned about. */
 function notRun(...changed: string[]): string[] {
   const project = { name: "api", adapter: "generic" as const, path: tmp, methods: [], attributes: [] };

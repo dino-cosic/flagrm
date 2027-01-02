@@ -24,7 +24,7 @@ import {
 import { setupReport, writeScope } from "./core/scope.js";
 import { LaunchDarklySource } from "./core/sources/launchdarkly.js";
 import { SourceError } from "./core/sources/types.js";
-import { evaluateStale, needsHistory } from "./core/stale.js";
+import { currentNames, evaluateStale, needsHistory } from "./core/stale.js";
 import { askTools, detectTools, savedTools, TOOL_LABELS } from "./core/tools.js";
 import { CHECK_IDS, type StaleReport } from "./core/types.js";
 import { onPath, relativePath } from "./core/util.js";
@@ -245,11 +245,15 @@ addCommonOptions(
     // Checked before any request: nothing goes out without a token.
     const token = process.env[ld.tokenEnv]?.trim();
     if (!token) usage(`${ld.tokenEnv} is not set: set it to a LaunchDarkly API token (reader role is enough).`);
-    const codeNames = (await buildInventory(projects)).flags.map((f) => f.flag);
+    const inventory = await buildInventory(projects);
+    const codeNames = inventory.flags.map((f) => f.flag);
+    const current = currentNames(inventory.candidates);
+    const conditions = { ...ld, map: Object.fromEntries(Object.entries(ld.map).map(([k, n]) => [k, current(n)])) };
     let report: StaleReport;
     try {
-      const read = await new LaunchDarklySource(ld, { token }).read((f) => needsHistory(f, ld, codeNames));
-      report = evaluateStale({ project: ld.project, read, codeNames, config: ld, now: new Date(), only: flags });
+      const read = await new LaunchDarklySource(ld, { token }).read((f) => needsHistory(f, conditions, codeNames));
+      const only = flags.map(current);
+      report = evaluateStale({ project: ld.project, read, codeNames, config: conditions, now: new Date(), only });
     } catch (err) {
       if (!(err instanceof SourceError)) throw err;
       console.error(pc.red(err.message));

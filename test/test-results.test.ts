@@ -224,3 +224,98 @@ describe("splitFailures", () => {
     expect(splitFailures(["A › shows (x)"], ["A › shows (y)"])).toEqual({ known: [], new: ["A › shows (y)"] });
   });
 });
+
+describe("parseJUnit and what a test prints", () => {
+  const outcomes = (body: string) => {
+    const r = parseJUnit(`<testsuite><testcase classname="C" name="t" time="0">${body}</testcase></testsuite>`);
+    return { total: r.total, failed: r.failed, skipped: r.skipped };
+  };
+  const passed = { total: 1, failed: 0, skipped: 0 };
+  const failed = { total: 1, failed: 1, skipped: 0 };
+
+  it.each([
+    '<system-out><![CDATA[<error code="1"/>]]></system-out>',
+    "<system-err><![CDATA[<failure>not mine</failure> <skipped/>]]></system-err>",
+    '<system-out><error code="1"/></system-out>',
+    "<system-err><skipped></system-err>",
+    "<system-out>&lt;error code=&quot;1&quot;/&gt;</system-out>",
+    "<!-- <failure/> -->",
+    "<system-out><![CDATA[</testcase><testcase name='fake'><failure/>]]></system-out>",
+    "<system-out><![CDATA[</system-out><error/>]]></system-out>",
+    "<system-out/><properties/>",
+  ])("passes a test with %s", (body) => {
+    expect(outcomes(body)).toEqual(passed);
+  });
+
+  it.each([
+    "<system-out>before</system-out><failure>boom</failure>",
+    '<failure message="m"><![CDATA[</testcase></system-out>]]></failure><system-out>after</system-out>',
+    "<system-out><![CDATA[</testcase></system-out>]]></system-out><failure/>",
+    "<system-out/><error/><system-err><![CDATA[x]]></system-err>",
+    "<system-out>never closed<failure/>",
+    "<![CDATA[ never closed <failure/>",
+    "<!-- never closed <error/>",
+  ])("fails a test with %s", (body) => {
+    expect(outcomes(body)).toEqual(failed);
+  });
+
+  it("finds the skip beside output, and no test inside a suite's output", () => {
+    expect(outcomes("<system-out><![CDATA[<failure/>]]></system-out><skipped/>")).toEqual({
+      total: 1,
+      failed: 0,
+      skipped: 1,
+    });
+    const xml = '<testsuite><testcase name="a"/><system-out><![CDATA[<testcase name="b"/>]]></system-out></testsuite>';
+    expect(parseJUnit(xml).names).toEqual(["a"]);
+  });
+
+  it("reads many unclosed markers in linear time", () => {
+    const xml = `<testsuite><testcase name="a">${"<![CDATA[<!--<system-out>".repeat(40_000)}</testcase></testsuite>`;
+    const started = performance.now();
+    expect(parseJUnit(xml).total).toBe(1);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe("the format of a result file is its root element's", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "flagrm-root-"));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const read = (text: string) => {
+    fs.writeFileSync(path.join(dir, "result.xml"), text);
+    return collectTestResults(path.join(dir, "result.xml"), 0)?.names;
+  };
+  const junit =
+    '<testsuite><testcase classname="C" name="t"><system-out><![CDATA[<TestRun></TestRun>]]></system-out></testcase></testsuite>';
+  const trx =
+    '<TestRun><Results><UnitTestResult testName="N.t" outcome="Passed"><Output><StdOut><![CDATA[<testsuite>]]></StdOut></Output></UnitTestResult></Results></TestRun>';
+
+  it.each([
+    ["", ""],
+    ["\uFEFF", "\r\n"],
+    ['<?xml version="1.0"?>\r\n<!-- <TestRun> -->\r\n', "\r\n"],
+    ['<?xml version="1.0"?><!DOCTYPE testsuite [ <!ELEMENT testsuite ANY> ]>', ""],
+  ])("reads a JUnit file that prints <TestRun (%j)", (prolog, end) => {
+    expect(read(`${prolog}${junit}${end}`)).toEqual(["C › t"]);
+  });
+
+  it.each(["", "\uFEFF", '<?xml version="1.0"?>\n<!-- <testsuite> -->\n'])(
+    "reads a TRX file that prints <testsuite (%j)",
+    (prolog) => {
+      expect(read(`${prolog}${trx}\n`)).toEqual(["N.t"]);
+    },
+  );
+
+  it.each([
+    junit.slice(0, -12),
+    trx.slice(0, -10),
+    "<?xml version='1.0'?><!-- <testsuite></testsuite>",
+    "<report><testsuite></testsuite></report>",
+  ])("leaves %j unread", (text) => {
+    expect(read(text)).toBeUndefined();
+  });
+});

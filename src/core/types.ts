@@ -66,6 +66,8 @@ export interface FlagCandidate {
    * the property until it is resolved to the known flag spelled that way.
    */
   camelCased?: boolean;
+  /** The name of the constant that declares {@link flag} as its key, which also names the flag on the command line. */
+  constantName?: string;
   /** A read that may not be of a flag object: `list` leaves it out, `leftovers` still counts it. */
   uncertain?: boolean;
 }
@@ -275,6 +277,8 @@ export interface RecordedName {
 export interface Baseline {
   schemaVersion: number;
   flag: string;
+  /** The flag's key, when {@link flag} is the name of the constant that declares it. */
+  key?: string;
   createdAt: string;
   projects: Array<{ name: string; adapter: AdapterId }>;
   git: GitState;

@@ -126,7 +126,7 @@ function results(configRoot: string, projectRoot: string, name: string) {
 
 function configLines(p: DetectedProject, cwd: string): string[] {
   const root = path.join(cwd, p.path);
-  const { build, test } = pythonCommands(root, process.platform);
+  const { build, test } = pythonCommands(root, process.platform, cwd);
   const { file, option } = results(cwd, root, p.name);
   return [
     ...(build ? [`    # build: ${build}`] : []),
@@ -143,11 +143,12 @@ const UNTYPED =
 function buildGaps(command: string | undefined, ctx: ProjectContext): BuildGap[] {
   if (!command) return [{ message: NO_CHECKER }];
   if (!/\bmypy\b/.test(command) || /--(?:strict|check-untyped-defs)\b/.test(command)) return [];
-  return mypyChecksUntyped(ctx.root) ? [] : [{ message: UNTYPED, changed: /\.py$/ }];
+  return mypyChecksUntyped(ctx.root, ctx.config.root) ? [] : [{ message: UNTYPED, changed: /\.py$/ }];
 }
 
 export const pythonAdapter: Adapter = {
   id: "python",
+  searchesJson: true,
   defaultGlobs: GLOBS,
   ignoreGlobs: IGNORE,
   detect,
@@ -158,7 +159,7 @@ export const pythonAdapter: Adapter = {
   discover: async (ctx) => discoverPythonFlags(ctx),
   flow: pythonFlow,
   defaultCommands: (ctx) => {
-    const { build, test } = pythonCommands(ctx.root, process.platform);
+    const { build, test } = pythonCommands(ctx.root, process.platform, ctx.config.root);
     const { file, option } = results(ctx.config.root, ctx.root, ctx.name);
     return { build, ...(test ? { test: `${test} ${option}`, testResults: file } : {}) };
   },

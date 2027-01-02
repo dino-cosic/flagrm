@@ -130,6 +130,7 @@ const baseline = object(
     ),
   },
   {
+    key: string,
     checks: arrayOf(checkRun),
     config: configSnapshot,
     acceptedConfig: configSnapshot,

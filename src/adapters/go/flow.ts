@@ -18,7 +18,7 @@ const NEXT_KEY = /\s*[A-Za-z_]\w*\s*:(?!=)/y;
 
 /** After `}`, `if` or `switch`; `var`; then one name, or several of which the first holds the value. */
 const ASSIGNS =
-  /^\s*(?:(?:else\s+)?(?:if|switch)\s+)?(?:var\s+([A-Za-z_]\w*)(?:\s+bool)?|([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*))(?:\s*,\s*[A-Za-z_]\w*)*\s*:?=\s*$/;
+  /^\s*(?:(?:else\s+)?(?:if|switch)\s+)?(?:var\s+([A-Za-z_]\w*)(?:\s+bool)?|([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)(?:\s+bool)?)(?:\s*,\s*[A-Za-z_]\w*)*\s*:?=\s*$/;
 
 /** A key of a composite literal, the first or a later one. */
 const KEY = /(?:^|,)\s*([A-Za-z_]\w*)\s*:\s*$/;
@@ -56,10 +56,15 @@ const layout = memo((file: FlowFile) => {
       if (!CONTINUES.test(text.slice(Math.max(0, code - 1), code + 1))) start = i + 1;
       continue;
     }
+    const previousCode = code;
     if (file.mask[i] !== LEX_COMMENT && !/\s/.test(c)) code = i;
     if (!isCode(file, i)) continue;
-    if (c === "(" || c === "[") open.push({ c, start, brace });
-    else if (c === ")" || c === "]") {
+    if (c === "(" || c === "[") {
+      open.push({ c, start, brace });
+      // Each entry of a `var (` block is a statement of its own, the first one too.
+      if (c === "(" && /(?<![\w.])var$/.test(text.slice(Math.max(0, previousCode - 3), previousCode + 1)))
+        start = i + 1;
+    } else if (c === ")" || c === "]") {
       const outer = open.pop();
       if (outer) ({ start, brace } = outer);
     } else if (c === "{") {

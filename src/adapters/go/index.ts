@@ -26,6 +26,7 @@ const TEST = "go test -json ./...";
 
 export const goAdapter: Adapter = {
   id: "go",
+  searchesJson: true,
   defaultGlobs: GO_GLOBS,
   ignoreGlobs: SOURCE_IGNORE_GLOBS,
   // Every module is its own project: `./...` stops at a nested one.

@@ -63,8 +63,8 @@ function parse(output: string): RuffDiagnostic[] | undefined {
 }
 
 /** The command that runs the project's Ruff. */
-function ruff(root: string): string[] {
-  const { kind, prefix } = pythonEnvironment(root, process.platform);
+function ruff(root: string, stop: string): string[] {
+  const { kind, prefix } = pythonEnvironment(root, process.platform, stop);
   // Plain `uv run` may install packages or update uv.lock.
   if (kind === "uv") return ["uv", "run", "--no-sync", "ruff"];
   const [program, ...rest] = prefix;
@@ -80,7 +80,7 @@ export function pythonUnusedDiagnostics(
   const current: UnusedDiagnostic[] = [];
   const before: UnusedDiagnostic[] = [];
   const unparsed: string[] = [];
-  const command = ruff(ctx.root);
+  const command = ruff(ctx.root, ctx.config.root);
   for (const file of input.changedFiles.filter((f) => f.endsWith(".py"))) {
     const args = [
       ...command,

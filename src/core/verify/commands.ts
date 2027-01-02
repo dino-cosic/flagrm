@@ -506,6 +506,19 @@ function declaresTests(file: string): boolean {
 }
 
 /**
+ * How results name a Go file's fuzz tests, examples and suite methods
+ * (`TestCartSuite/TestOne`); whole names only, which `Example` would not be.
+ */
+function goTestPatterns(text: string): RegExp[] {
+  const declared = /^func\s+(\([^()]*\)\s*)?((?:Test|Fuzz|Example)\w*)\s*\(/gm;
+  return [...text.matchAll(declared)].map(([, receiver, name]) => {
+    // A method only runs as a subtest of the function that runs its suite.
+    const before = receiver ? "\\/" : "(?:^| )";
+    return new RegExp(`${before}${name}(?:$|[/#])`);
+  });
+}
+
+/**
  * Whether any of a test file's tests are among the names in the test results.
  * Result formats don't reliably record the source file, so this matches what
  * the names do carry: the file path (Vitest), the class named after the file
@@ -527,10 +540,13 @@ export function testFileRan(file: string, root: string, names: string[]): boolea
   const describe = /\b(?:describe|suite|context)(?:\.\w+)?\s*\(\s*(["'`])((?:(?!\1).)+)\1/.exec(text)?.[2];
   if (describe) keys.push(describe);
   for (const m of text.matchAll(/\bfunc (Test\w+)|\bdef (test_\w+)/g)) keys.push(m[1] ?? m[2]);
+  const goTests = path.extname(file) === ".go" ? goTestPatterns(text) : [];
   const ns = /^[^\S\n]*(?:namespace|package)\s+([\w.]+)/m.exec(text)?.[1];
   const qualified = ns ? `${ns}.${base}` : base;
   // Surefire and Gradle name a `@Nested` class `CartTest$Off`.
   const end = path.extname(file) === ".java" ? "./\\\\ $" : "./\\\\ ";
   const className = new RegExp(`(?:^|[./\\\\ ])${escapeRegExp(qualified)}(?:[${end}]|$)`);
-  return names.some((name) => className.test(name) || keys.some((key) => name.includes(key)));
+  return names.some(
+    (name) => className.test(name) || keys.some((key) => name.includes(key)) || goTests.some((t) => t.test(name)),
+  );
 }

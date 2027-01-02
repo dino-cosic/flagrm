@@ -15,12 +15,13 @@
 import path from "node:path";
 import type { FlagRef, Workspace } from "./adapter.js";
 import { UsageError } from "./errors.js";
-import { buildInventory } from "./inventory.js";
+import { buildInventory, keysOfConstant } from "./inventory.js";
+import { baselinePath } from "./paths.js";
 import { blockEnd, lineContaining, type PythonLine, pythonLines } from "./python-lines.js";
-import { commentSyntax, computeLexicalMask, escapeRegExp, LEX_CODE, LEX_STRING } from "./scan.js";
+import { type CommentSyntax, commentSyntax, computeLexicalMask, escapeRegExp, LEX_CODE, LEX_STRING } from "./scan.js";
 import { SourceText } from "./source-text.js";
-import type { RecordedName } from "./types.js";
-import { relativePath } from "./util.js";
+import type { Baseline, RecordedName } from "./types.js";
+import { readJson, relativePath } from "./util.js";
 
 export interface NameRead {
   /** Absolute file path of the declaration or assignment. */
@@ -48,13 +49,15 @@ export function nameReads(
   const seen = new Set<string>();
   for (const { ctx } of projects) {
     for (const file of ctx.files) {
-      const python = file.endsWith(".py");
-      if (seen.has(file) || (only && !only.has(file)) || (!python && commentSyntax(file) !== "slash")) continue;
+      const syntax = commentSyntax(file);
+      const python = syntax === "python";
+      // Of the `#` languages only Python's declarations are read.
+      if (seen.has(file) || (only && !only.has(file)) || !syntax || syntax === "hash") continue;
       seen.add(file);
       const text = ctx.text(file);
       if (text === undefined) continue;
       if (!text.includes(name)) continue;
-      const mask = computeLexicalMask(text, python ? "hash" : "slash");
+      const mask = computeLexicalMask(text, syntax);
       const lines = python ? pythonLines(text, mask) : undefined;
       const depths = python ? bracketDepths(text, mask) : undefined;
       const source = new SourceText(file, text);
@@ -68,7 +71,7 @@ export function nameReads(
             : undefined;
         if (end === undefined) continue;
         const body = text.slice(after, end);
-        out.push({ file, line: source.position(m.index).line, flags: flagsIn(body, flags, python) });
+        out.push({ file, line: source.position(m.index).line, flags: flagsIn(body, flags, syntax) });
       }
     }
   }
@@ -164,8 +167,9 @@ function statementEnd(text: string, mask: Uint8Array, from: number): number {
 }
 
 /** The flags whose literal (quoted) or qualified name (in code) occurs in `body`. */
-function flagsIn(body: string, flags: FlagRef[], python: boolean): string[] {
-  const mask = computeLexicalMask(body, python ? "hash" : "slash");
+function flagsIn(body: string, flags: FlagRef[], syntax: CommentSyntax): string[] {
+  const python = syntax === "python";
+  const mask = computeLexicalMask(body, syntax);
   return flags
     .filter(({ flag, aliases }) => {
       for (const m of body.matchAll(new RegExp(`(['"\`])${escapeRegExp(flag)}\\1`, "g"))) {
@@ -191,7 +195,10 @@ export async function assertOwnNames(
   names: RecordedName[],
 ): Promise<void> {
   if (names.length === 0) return;
-  const inventory = (await buildInventory(projects)).flags;
+  const { flags: inventory, candidates } = await buildInventory(projects);
+  // `flag` may be the name of the constant that declares the key, which the baseline keeps once the constant is gone.
+  const recorded = readJson<Partial<Baseline>>(baselinePath(root, flag))?.key;
+  const own = [flag, ...keysOfConstant(candidates, flag), ...(recorded ? [recorded] : [])];
   // A renamed import of the flag's registry (`AppFeatureFlags.X`) reads it as much as the definition does.
   const refs: FlagRef[] = inventory.map((e) => ({
     flag: e.flag,
@@ -202,7 +209,7 @@ export async function assertOwnNames(
     const entries = names.filter((n) => n.name === name);
     const files = entries.every((n) => n.file) ? entries.map((n) => path.resolve(root, n.file as string)) : undefined;
     const sites = nameReads(projects, name, files, refs);
-    if (sites.some((s) => s.flags.includes(flag))) continue;
+    if (sites.some((s) => s.flags.some((f) => own.includes(f)))) continue;
     const foreign = sites.find((s) => s.flags.length > 0);
     if (!foreign) continue;
     throw new UsageError(

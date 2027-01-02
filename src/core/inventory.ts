@@ -33,6 +33,11 @@ export async function discoverCandidates(projects: Workspace): Promise<FlagCandi
   return resolveFlagObjectReads(candidates);
 }
 
+/** The flags whose key is declared by a constant named `name` (`NEW_CHECKOUT("new-checkout")`). */
+export function keysOfConstant(candidates: FlagCandidate[], name: string): string[] {
+  return [...new Set(candidates.filter((c) => c.constantName === name).map((c) => c.flag))];
+}
+
 /**
  * A flag object read (`flags.newCheckout`) becomes the one flag of the whole
  * workspace that is spelled that way (`new-checkout`), so it is resolved here,

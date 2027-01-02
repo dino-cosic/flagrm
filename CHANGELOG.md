@@ -6,6 +6,48 @@ All notable changes to this project are documented here. The format follows
 says what a minor release won't break. Before 1.0, a minor version could
 contain breaking changes.
 
+## Unreleased
+
+### Fixed
+
+- `leftovers` now reads the `.json` files of `typescript`, `go`, `java` and
+  `python` projects: a flag left as a key or a value in `flags.json`
+  passed. A removal that passed with 1.5.0 can fail now. For a flag that is one
+  plain word (`search`), only a key set to `true` or `false` fails there, and
+  any other match is a warning.
+- A passing test that prints `<error>`, `<failure>` or `<skipped>` (in CDATA,
+  `<system-out>`, `<system-err>` or a comment) is no longer read as failed or
+  skipped from JUnit results.
+- Go: a backslash at the end of a raw string (`` `\` ``) no longer hides the
+  code after it from `list`, `baseline` and `verify`.
+- Python and Java: an escaped `\"""` no longer ends a triple-quoted string or
+  a text block, which read the text after it as code and the code as text.
+- Python: a project below a uv workspace or a shared `.venv` runs its commands
+  and Ruff through the `uv.lock`, lock file or `.venv` above it, instead of the
+  system Python. A uv workspace member without a type checker or pytest
+  settings of its own gets the workspace root's.
+- A JUnit results file whose tests print `<TestRun` is no longer taken for a
+  TRX file and left unread.
+- Removing `features.new-checkout` no longer fails on another flag's
+  `billing.features.new-checkout=true`, and now finds
+  `-Dfeatures.new-checkout=true` on a command line. Quarkus profile keys
+  (`%dev.features.new-checkout`) still fail.
+- A Java enum constant with a key, `NEW_CHECKOUT("new-checkout")`, is now the
+  flag `new-checkout`, not `NEW_CHECKOUT` (`baseline` takes either), so its
+  settings are found; the removal passed with them left behind. A value such
+  as `"true"`, `"default"` or a ticket number is not taken for a key.
+- TypeScript: a flag read from a flag object by its own key
+  (`useFlags()["new-checkout"]`, `const { "new-checkout": on } = useFlags()`) is
+  listed, and `verify` fails while such a read is left.
+- TypeScript: the default `test` command keeps the options and the launcher of a
+  script such as `npx jest --config x.js` or `dotenv -e .env.test -- vitest`. A
+  script it can't read for certain runs as it is.
+- Go: a changed test file that holds only fuzz tests, examples or testify suite
+  methods is no longer reported as not run when its tests ran.
+- Go: a deleted testify suite method (`TestCartSuite/TestOffPath`) counts as
+  deleted by the removal instead of unexplained.
+- Go: the flag's value is followed from the first entry of a `var (` block.
+
 ## [1.5.0] - 2027-01-01
 
 ### Added

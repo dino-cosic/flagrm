@@ -252,6 +252,73 @@ describe("default commands", () => {
     expect(test()).toBe(`npx --no -- react-scripts test ${flags}`);
   });
 
+  it.each([
+    "npx jest --config jest.api.json",
+    "npx --no-install jest -c jest.api.json",
+    "yarn jest --config jest.api.json",
+    "pnpm exec jest --config jest.api.json",
+    "dotenv -e .env.test -- jest",
+    "nyc jest --config jest.api.json",
+    "nyc --reporter=lcov jest",
+    "c8 jest",
+    "node_modules/.bin/jest --selectProjects api",
+  ])("keeps the launcher and options of `%s`", (script) => {
+    project({ test: script });
+    expect(test()).toBe(`npm run test -- ${jest}`);
+    expect(results()).toBe(`${RESULTS}/jest.json`);
+  });
+
+  it.each(["dotenv -e .env.test -- vitest", "c8 vitest --config x.ts", "pnpm exec vitest -c x.ts"])(
+    "runs Vitest once behind `%s`",
+    (script) => {
+      project({ test: script });
+      expect(test()).toBe(`npm run test -- --run ${vitest}`);
+    },
+  );
+
+  it.each([
+    ["eslint . && jest --config jest.api.json", `jest --config jest.api.json ${jest}`],
+    ["jest -c 'a b.json' --watch && tsc", `jest -c 'a b.json' ${jest}`],
+    ["tsc; npx jest --runInBand 2>&1 | tee out.log", `jest --runInBand ${jest}`],
+    ["tsc && vitest run --config x.ts", `vitest run --config x.ts ${vitest}`],
+    ["vitest watch --project api", `vitest run --project api ${vitest}`],
+    ["vitest --outputFile a.xml -c x.ts", `vitest run -c x.ts ${vitest}`],
+    ["rimraf coverage/jest && jest", `jest ${jest}`],
+  ])("calls the runner of `%s` with its options", (script, command) => {
+    project({ test: script });
+    expect(test()).toBe(`npx --no -- ${command}`);
+  });
+
+  it.each([
+    "tsc && dotenv -e .env.test -- jest",
+    "eslint . && NODE_ENV=test jest --config jest.api.json",
+    "tsc && nyc cross-env A=1 jest",
+  ])("runs all of `%s`, which sets up the environment of its last command", (script) => {
+    project({ test: script });
+    expect(test()).toBe(`npm run test -- ${jest}`);
+  });
+
+  it.each([
+    "env-cmd -f .env.test jest",
+    "dotenv -e .env.test jest",
+    "concurrently 'jest -c a.json' 'eslint .'",
+    "cd web && jest",
+    "export TZ=UTC && jest -c a.json",
+    "dotenv -- jest && echo done",
+    "jest -c a.json && jest -c b.json",
+    "pnpm --filter api exec jest",
+    "npx -p jest@29 jest",
+    "vitest related src/a.ts && echo",
+  ])("runs `%s` as it is, since it can't be read for certain", (script) => {
+    project({ test: script });
+    expect(commands()).toEqual({ test: "npm run test" });
+  });
+
+  it("doesn't take a package script for the runner of its name", () => {
+    project({ test: "yarn jest", jest: "jest -c a.json" });
+    expect(commands()).toEqual({ test: "npm run test" });
+  });
+
   it("uses the runner of the project when there is no test script", () => {
     project({}, { devDependencies: { vitest: "^3.0.0" } });
     expect(test()).toBe(`npx --no -- vitest run ${vitest}`);

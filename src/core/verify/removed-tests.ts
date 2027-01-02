@@ -340,7 +340,7 @@ const JAVA_TOKEN =
 /** Test methods as JUnit XML names them: `package.Class$Nested › method`. */
 function javaTests(text: string): string[] {
   // Comments and literals blanked: nothing in them declares anything or opens a block.
-  const code = computeCodeMask(text);
+  const code = computeCodeMask(text, "java");
   let plain = "";
   for (let i = 0; i < text.length; i++) plain += code[i] || text[i] === "\n" ? text[i] : " ";
   // Not `^\s*`: from every line start it would run over all the blank lines below.

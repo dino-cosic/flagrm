@@ -19,9 +19,10 @@ export function discoverTypeScriptFlags(ctx: ProjectContext): FlagCandidate[] {
   for (const [file, text] of sources) {
     if (REGISTRY_NAME.test(text)) out.push(...discoverRegistries(parse(file), file, ctx.name));
     for (const { read } of reads(file)) {
-      const { property, line, uncertain } = read;
+      const { property, line, uncertain, exact } = read;
       const unsure = uncertain ? { uncertain } : {};
-      out.push({ flag: property, project: ctx.name, source: "eval", file, line, camelCased: true, ...unsure });
+      const camelCased = exact ? {} : { camelCased: true };
+      out.push({ flag: property, project: ctx.name, source: "eval", file, line, ...camelCased, ...unsure });
     }
   }
   return out;

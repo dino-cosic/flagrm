@@ -175,7 +175,15 @@ compiler cannot see: config files, templates, comments and wrappers.
 - **`leftovers`**: a mention in a comment is a warning, and so is a test that
   checks text the removal deleted from the code (a test of the OFF path that
   never names the flag), or deleted text whose replacement on the same line no
-  test checks (lost ON coverage).
+  test checks (lost ON coverage). In `typescript`, `go`, `java` and `python`
+  projects, `.json` files are read as YAML is: a key or a whole string that is
+  the flag fails. Not read for this: `package.json`, `composer.json`,
+  `tsconfig*.json`, `jsconfig*.json` and `*-lock.json`, `npm-shrinkwrap.json`,
+  `packages.lock.json`, nor files in ignored folders. A flag that is one plain
+  word (`search`, `dark`) is often another thing there, so only a key set to
+  `true` or `false` fails, and any other match is a warning. `.jsonc` and
+  `.json5` files, escaped characters in keys, and a dotted flag written as
+  nested objects are not read.
 - **`dead-code`**: a method, property, field or type the removal left named
   only where it is declared is a warning (compilers don't report public
   members).
@@ -382,9 +390,17 @@ frameworks; a workspace is one project.
 | `build` | the `build` script, else `tsc --noEmit` when there is a `tsconfig.json`, run with the package manager of the nearest lock file |
 | `test` | the `test` script; for Jest, Vitest and Create React App with the flags that write results, so `verify` compares tests by name |
 
+The flags go behind the `test` script when it calls its runner directly or
+through `cross-env`, `npx`, `yarn`, `pnpm`, `bunx`, `dotenv … --`, `nyc` or
+`c8`. From a script of several commands, the runner is called by itself with its
+own options. A script flagrm can't read for certain runs as it is, without
+results: `doctor` says so, and `test` and `testResults` fix it.
+
 A method called without arguments returns a flag object: in
 `const { newCheckout } = useFlags()` or `useFlags().newCheckout`, `newCheckout`
 is the flag of the config spelled that way (`new-checkout`, from any project).
+A key read by its own name (`useFlags()["new-checkout"]`,
+`const { "new-checkout": on } = useFlags()`) is that flag as written.
 A function of your own that only returns the object
 (`const useAppFlags = () => useFlags()`) counts too, and so does the `flags`
 prop of a `withLDConsumer` component. `verify` fails while such a read is left.
@@ -439,6 +455,9 @@ Known limits:
 - A flag passed on as a parameter is not followed.
 - The compiler accepts an unused unexported function, so it is only an orphan
   warning.
+- A deleted testify suite method is explained when the test function names its
+  suite (`new(CartSuite)`, `&CartSuite{}`). One built by a helper, or a method
+  the suite gets from an embedded type, stays unexplained.
 - Files behind a build tag that isn't set are searched for leftovers but not
   compiled. `go build` doesn't compile test files either, so an unused import
   there shows up as a test failure.
@@ -467,7 +486,14 @@ Besides flags passed to `isEnabled`, `boolVariation` and the like, flagrm finds
 members of enums named like a flag, feature or toggle, the keys of
 `@ConditionalOnProperty` and `@ConditionalOnBooleanProperty`, boolean `@Value`
 placeholders, and boolean settings of `application*` and `bootstrap*` files
-under a `features`, `feature-flags` or `toggles` section.
+under a `features`, `feature-flags` or `toggles` section. An enum constant with
+a key (`NEW_CHECKOUT("new-checkout")`) is the flag `new-checkout`: of several
+strings, the one with the words of the constant's name; a string that several
+constants share is not a key. `baseline` also takes the constant's name and then
+checks the constant and the key.
+For a flag without a section of its own, `leftovers` also fails on a setting
+such as `features.newCheckout` in those files, unless code reads that whole key
+as another flag.
 `leftovers` also fails on the flag under Spring's other spellings:
 `FEATURES_NEWCHECKOUT` and `FEATURES_NEW_CHECKOUT`, `features.newCheckout` in a
 configuration file, annotation or flag check, and inside a longer string
@@ -484,7 +510,13 @@ Known limits:
 - `env.getProperty("features.newCheckout")` and other code that reads the
   camelCase spelling is not seen, unless it is one of the flag checks above.
 - In nested YAML, keys outside the sections above are neither listed nor
-  reported as leftovers.
+  reported as leftovers, unless the key is itself the flag.
+- A key that is the flag itself fails wherever it is, such as `new-checkout`
+  under `billing:`, even when code reads `billing.new-checkout` as another flag.
+  So does a JSON string that is just a flag of several words. Put such files
+  under `exclude`.
+- `.jsonc` and `.json5` files, escaped characters in JSON keys, and a dotted
+  flag written as nested JSON objects are not read.
 - `@ConfigurationProperties` fields and their getters are not followed.
 - Kotlin sources are only searched for leftovers.
 - Android builds need `adapter: generic`: the default commands are not made for
@@ -522,6 +554,14 @@ When `init` writes a root project beside its services, give the root its own
 - **Commands** run through the project's environment: `uv run --frozen`,
   `poetry run`, `pipenv run`, the `.venv` or `venv` Python, else `python3 -m`
   (`python -m` on Windows).
+  The lock file or `.venv` is looked for in the project's folder, then in the
+  folders above up to the config's, and the nearest wins. One that belongs to
+  another project above is left alone, unless the project is a member of its uv
+  workspace. Such a member, when it configures no type checker or pytest of its
+  own, gets the ones the workspace root configures: the checker reads the
+  root's configuration and checks the member's folder, and pytest needs test files
+  (`test_*.py` or `*_test.py`) in the member. A root mypy configuration with a
+  relative `mypy_path` is not used.
 - **`build`** is the type checker the project configures: `mypy`, `pyright` or
   `ty check`. **`test`** is pytest, with results compared by test name.
 - **Unused imports and variables** in changed files come from the project's own
